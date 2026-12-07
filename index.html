@@ -567,9 +567,14 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
   );
   const [lecturerHours, setLecturerHours] = useState(DEFAULT_LECTURER);
   const [avgTargetHours, setAvgTargetHours] = useState(16.5);
+  // [신규] 학기말 중등 정원·강사 배정 체크 전용 모달 및 산출 기준 상태
+  const [showQuotaCheckModal, setShowQuotaCheckModal] = useState(false);
+  const [forecastFreshmen, setForecastFreshmen] = useState(() => (initClassCounts[1] || 7) * 25);
+  const [fixedTermUnitHours, setFixedTermUnitHours] = useState(16);
+  const [quotaCalcBasis, setQuotaCalcBasis] = useState("avg"); // "avg"(연평균) | "max"(최대학기)
   // 새 학교(정원 0)에서는 모든 교과 입력칸이 바로 보이도록 false로 시작
   const [hideZeroQuotaDepts, setHideZeroQuotaDepts] = useState(isDemoMode);
-  const [inspectDept, setInspectDept] = useState("기타");
+  const [inspectDept, setInspectDept] = useState("");
   const [sharedSupport, setSharedSupport] = useState(() =>
     isDemoMode
       ? {
@@ -774,7 +779,8 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
         const isLegacySchema = (Number(saved.schemaVersion) || 1) < DATA_SCHEMA_VERSION;
         const restoredCurr = (Array.isArray(saved.curriculum) && saved.curriculum.length) ? saved.curriculum : curriculum;
 
-        if (saved.lastTab) setTab(saved.lastTab);
+        // 기존 3단계(step2)가 저장돼 있던 캐시는 4단계(시수배분표)로 안전 전환
+        if (saved.lastTab) setTab(saved.lastTab === "step2" ? "step4" : saved.lastTab);
         if (saved.schoolName) setSchoolName(saved.schoolName);
         if (saved.aiApiKey) setAiApiKey(saved.aiApiKey);
         if (saved.classCounts) setClassCounts(saved.classCounts);
@@ -791,6 +797,9 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
         if (saved.quota) setQuota({ ...createEmptyQuotaForSchool(), ...saved.quota });
         if (saved.lecturerHours) setLecturerHours({ ...DEFAULT_LECTURER, ...saved.lecturerHours });
         if (saved.avgTargetHours) setAvgTargetHours(saved.avgTargetHours);
+        if (saved.forecastFreshmen !== undefined) setForecastFreshmen(saved.forecastFreshmen);
+        if (saved.fixedTermUnitHours) setFixedTermUnitHours(saved.fixedTermUnitHours);
+        if (saved.quotaCalcBasis) setQuotaCalcBasis(saved.quotaCalcBasis);
         if (saved.councilSheet) setCouncilSheet(saved.councilSheet);
         // [근본 해결] 스키마 v3 검증: 출처 서명(riroSourceMeta)이 확인된 학년만 학생 명단·신청인원·분반을 복원!
         const savedMeta = saved.riroSourceMeta || { 2: null, 3: null };
@@ -865,16 +874,16 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
         if (isLegacySchema) {
           setToast("🧹 구버전 브라우저 캐시에 남아 있던 출처 불명 명단을 자동으로 완전히 비웠습니다. (편제표·정원·시수표는 안전하게 유지됨)");
         } else if (saved.lastTab) {
+          const migratedTab = saved.lastTab === "step2" ? "step4" : saved.lastTab;
           const stepNames = {
-            step1: "1단계(기초·편제표)",
-            step2_enroll: "2단계(수강신청·분반)",
-            step2: "3단계(정원·강사·시수)",
-            step3: "4단계(과목군·명렬표)",
-            step4: "5단계(시수배분표)",
-            step5: "6단계(교사·제약)",
-            step6: "7단계(시간표 완성)"
+            step1: "1단계(기초 편제표)",
+            step2_enroll: "2단계(수강신청 및 분반)",
+            step3: "3단계(과목군 명렬표)",
+            step4: "4단계(시수배분표·정원·강사)",
+            step5: "5단계(교사제약)",
+            step6: "6단계(시간표 완성)"
           };
-          setToast(`👋 이전에 작업하시던 [${stepNames[saved.lastTab] || "작업 화면"}]에서 이어서 시작합니다.`);
+          setToast(`👋 이전에 작업하시던 [${stepNames[migratedTab] || "작업 화면"}]에서 이어서 시작합니다.`);
         }
       }
     } catch {} finally {
@@ -891,7 +900,7 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
         schemaVersion: DATA_SCHEMA_VERSION,
         lastTab: tab, schoolName, aiApiKey, classCounts, dayPeriods, jayulMode, jayulSlot, jinroMode, jinroSlot, dongariMode, dongariSlot, gonggangMode, gonggangSlots, gymRule,
         separatePairsInput, pinnedBands, forbidSameBandInput, riroStudents, riroIsReal, riroSourceMeta, randomRosters, rosterLocked, bandOptReport,
-        quota, lecturerHours, avgTargetHours, sharedSupport, maxSectionsPerBand, minStudentsPerSec, maxStudentsPerSec,
+        quota, lecturerHours, avgTargetHours, forecastFreshmen, fixedTermUnitHours, quotaCalcBasis, sharedSupport, maxSectionsPerBand, minStudentsPerSec, maxStudentsPerSec,
         curriculum, bandPlan: rebuilt, teachers, councilSheet, masterSchedule
       }));
     } catch (e) {
@@ -900,7 +909,7 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
   }, [
     isHydrated, schoolStoreKey, tab, schoolName, aiApiKey, classCounts, dayPeriods, jayulMode, jayulSlot, jinroMode, jinroSlot, dongariMode, dongariSlot, gonggangMode, gonggangSlots, gymRule,
     separatePairsInput, pinnedBands, forbidSameBandInput, riroStudents, riroIsReal, riroSourceMeta, randomRosters, rosterLocked, bandOptReport,
-    quota, lecturerHours, avgTargetHours, sharedSupport, maxSectionsPerBand, minStudentsPerSec, maxStudentsPerSec,
+    quota, lecturerHours, avgTargetHours, forecastFreshmen, fixedTermUnitHours, quotaCalcBasis, sharedSupport, maxSectionsPerBand, minStudentsPerSec, maxStudentsPerSec,
     curriculum, teachers, councilSheet, masterSchedule
   ]);
 
@@ -913,7 +922,7 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
       exportedAt: new Date().toISOString(),
       schoolName, classCounts, dayPeriods, jayulMode, jayulSlot, jinroMode, jinroSlot, dongariMode, dongariSlot, gonggangMode, gonggangSlots, gymRule,
       separatePairsInput, pinnedBands, forbidSameBandInput, riroStudents, riroIsReal, riroSourceMeta, randomRosters, rosterLocked, bandOptReport,
-      quota, lecturerHours, avgTargetHours, sharedSupport, maxSectionsPerBand, minStudentsPerSec, maxStudentsPerSec,
+      quota, lecturerHours, avgTargetHours, forecastFreshmen, fixedTermUnitHours, quotaCalcBasis, sharedSupport, maxSectionsPerBand, minStudentsPerSec, maxStudentsPerSec,
       curriculum, teachers, councilSheet, masterSchedule
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
@@ -957,6 +966,9 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
       if (data.quota) setQuota({ ...createEmptyQuotaForSchool(), ...data.quota });
       if (data.lecturerHours) setLecturerHours({ ...DEFAULT_LECTURER, ...data.lecturerHours });
       if (data.avgTargetHours) setAvgTargetHours(data.avgTargetHours);
+      if (data.forecastFreshmen !== undefined) setForecastFreshmen(data.forecastFreshmen);
+      if (data.fixedTermUnitHours) setFixedTermUnitHours(data.fixedTermUnitHours);
+      if (data.quotaCalcBasis) setQuotaCalcBasis(data.quotaCalcBasis);
       setCouncilSheet(data.councilSheet || {});
       if (Array.isArray(data.curriculum)) setCurriculum(data.curriculum);
       if (Array.isArray(data.teachers)) setTeachers(data.teachers);
@@ -1046,10 +1058,11 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
     const n = Math.max(1, Math.min(20, Number(cnt) || 7));
     setClassCounts(prev => ({ ...prev, [g]: n }));
     setMaxSectionsPerBand(prev => ({ ...prev, [g]: n + 1 }));
+    if (g === 1) setForecastFreshmen(n * 25);
     setCurriculum(prev => prev.map(item => item.grade === g && item.type === "지정" ? { ...item, sections: n } : item));
   };
 
-  // [신규] 2단계 시간강사 등록 시 5단계 교사 명단 및 4단계 협의회 시트에 시간강사 자동 연동
+  // [신규] 시수배분표·정원체크 시간강사 등록 시 5단계 교사 제약 목록에 자동 연동
   const syncLecturersToTeacherList = (nextLecMap = lecturerHours, baseTeachers = null) => {
     let updatedTeachers = [...(baseTeachers || teachers)];
     let addedCount = 0;
@@ -1057,40 +1070,42 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
       const lObj = nextLecMap[cat];
       const h1 = Number(lObj?.sem1 || 0);
       const h2 = Number(lObj?.sem2 || 0);
-      const lecName = (lObj?.name || `${cat}강사`).trim();
-      const existingIdx = updatedTeachers.findIndex(t => t.role === "시간강사" && (t.dept === cat || t.name === lecName));
+      const lecNames = String(lObj?.name || `${cat}강사`).split(",").map(s => s.trim()).filter(Boolean);
+      const primaryName = lecNames[0] || `${cat}강사`;
+      const existingIdx = updatedTeachers.findIndex(t => t.role === "시간강사" && (t.dept === cat || lecNames.includes(t.name)));
 
       if (h1 > 0 || h2 > 0) {
         if (existingIdx === -1) {
           updatedTeachers.push({
             id: `lec-${cat}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            name: lecName,
+            name: primaryName,
             dept: cat,
             role: "시간강사",
-            maxPerDay: 4,
+            maxPerDay: 6,
             preferBlock: true,
+            concentrateDays: true,
+            preferDays: [],
             offDays: ["금"],
             offSlots: [],
-            memo: `3단계 시간강사 자동연동 (1학기 ${h1}h / 2학기 ${h2}h)`
+            memo: `시수배분표·정원체크 시간강사 자동연동 (1학기 ${h1}h / 2학기 ${h2}h)`
           });
           addedCount++;
-        } else {
+        } else if (String(updatedTeachers[existingIdx].id || "").startsWith("lec-")) {
           updatedTeachers[existingIdx] = {
             ...updatedTeachers[existingIdx],
-            name: lecName,
-            memo: `3단계 시간강사 자동연동 (1학기 ${h1}h / 2학기 ${h2}h)`
+            name: primaryName,
+            memo: `시수배분표·정원체크 시간강사 자동연동 (1학기 ${h1}h / 2학기 ${h2}h)`
           };
         }
       } else if (existingIdx !== -1 && String(updatedTeachers[existingIdx].id || "").startsWith("lec-")) {
-        // 3단계에서 시수를 0h/0h로 비운 자동연동 강사는 6단계 목록에서도 자동 제거
         updatedTeachers.splice(existingIdx, 1);
       }
     });
     setTeachers(updatedTeachers);
     if (addedCount > 0) {
-      setToast(`시간강사 ${addedCount}명을 5단계 시수배분표 및 6단계 교사 제약조건 목록에 자동 등록했습니다!`);
+      setToast(`시간강사 ${addedCount}명을 4단계 시수배분표 및 5단계 교사제약 목록에 자동 등록했습니다!`);
     } else {
-      setToast(`시간강사 시수 정보가 4·5·6·7단계에 연동되었습니다!`);
+      setToast(`시간강사 시수 정보가 4·5·6단계에 연동되었습니다!`);
     }
   };
 
@@ -1139,7 +1154,7 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
             parsed.push({
               id: `up-${grade}-${sem}-${idx}`,
               grade, sem, type, group, name, credits, dept,
-              pickCount: Number((group.match(/택(\d+)/) || [])[1]) || 1,
+              pickCount: Number((group.match(/택\s*(\d+)/) || [])[1]) || 1,
               enroll: type === "지정" ? (classCounts[grade] || 7) * 25 : 0,
               sections: type === "지정" ? (classCounts[grade] || 7) : 0,
               startCol: 1,
@@ -1147,6 +1162,7 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
               teacherAssign: ""
             });
           }
+
         });
         if (parsed.length > 0) {
           setCurriculum(parsed);
@@ -1251,6 +1267,71 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
         setAiBusy(false);
       }
     }
+  };
+
+  // [신규] 1단계 기초편제표 표준 예시 포함 엑셀(.xlsx) 양식 다운로드 (2시트 구성)
+  const downloadCurriculumTemplateXLSX = (forceExampleOnly = false) => {
+    const exampleRows = [
+      [1, 1, "지정", "학교지정", "공통국어1", 3, "국어", "1학년 전 학급 공통 필수 과목 예시"],
+      [1, 1, "지정", "학교지정", "공통수학1", 4, "수학", "학교지정 과목은 선택그룹에 '학교지정' 기입"],
+      [1, 1, "지정", "학교지정", "통합사회1", 4, "통합사회", "사회군 공동배분 과목은 '통합사회' 지정"],
+      [1, 1, "지정", "학교지정", "통합과학1", 4, "통합과학", "과학군 공동배분 과목은 '통합과학' 지정"],
+      [1, 1, "지정", "학교지정", "과학탐구실험1", 1, "통합과학", "1학점 과목 예시"],
+      [1, 1, "지정", "예술[택1]", "미술/음악(1학년)", 2, "미술", "예술 지정·택1 예시 (업로드 후 필요시 분할 설정)"],
+      [1, 1, "지정", "학교지정", "정보", 3, "정보", "1학년 공통 지정 예시"],
+      [2, 1, "지정", "학교지정", "문학", 4, "국어", "2학년 학교지정 과목 예시"],
+      [2, 1, "선택", "1학기 [택3]", "주제탐구독서", 3, "국어", "택3 그룹: 같은 선택군 과목은 선택그룹명을 완전히 동일하게 통일"],
+      [2, 1, "선택", "1학기 [택3]", "기하", 3, "수학", "선택그룹에 [택3]을 넣으면 학생당 3과목 선택군으로 자동 인식"],
+      [2, 1, "선택", "1학기 [택3]", "사회와 문화", 3, "일반사회", "사회 탐구 선택 예시"],
+      [2, 1, "선택", "1학기 [택3]", "물리학", 3, "물리", "과학 탐구 선택 예시"],
+      [2, 1, "선택", "1학기 [택3]", "화학", 3, "화학", "과학 탐구 선택 예시"],
+      [2, 1, "선택", "1학기 [택1]", "중국어", 3, "중국어", "제2외국어 [택1] 선택군 예시"],
+      [2, 1, "선택", "1학기 [택1]", "일본어", 3, "일본어", "제2외국어 [택1] 선택군 예시"],
+      [2, 2, "선택", "2학기 [택3]", "윤리와 사상", 3, "도덕", "2학기 선택군은 '2학기 [택3]' 형식으로 구분"],
+      [2, 2, "선택", "2학기 [택3]", "생명과학", 3, "생물", "2학기 선택 예시"],
+      [3, 1, "선택", "1학기 [택1]", "매체 의사소통", 4, "국어", "3학년 기초 심화 [택1] 예시"],
+      [3, 1, "선택", "1학기 교양[택1]", "교육의 이해", 3, "교육학", "교양 선택군 예시 (그룹명을 '1학기 교양[택1]'으로 구분)"],
+      [3, 1, "선택", "1학기 교양[택1]", "보건", 3, "보건", "교양 선택군 예시"],
+      [3, 1, "선택", "1학기 교양[택1]", "인간과 심리", 3, "기타", "심리·논술 등 기타 교양은 '기타' 또는 담당 교과 선택"],
+      [3, 2, "선택", "2학기 [택4]", "독서 토론과 글쓰기", 4, "국어", "3학년 2학기 [택4] 선택군 예시"]
+    ];
+
+    const headers = ["학년", "학기", "구분(지정/선택)", "선택그룹", "과목명", "운영학점", "정원교과(35개)", "비고(작성팁)"];
+    const mainRows = (!forceExampleOnly && curriculum.length > 0)
+      ? curriculum.map(c => [c.grade, c.sem, c.type, c.group, c.name, c.credits, c.dept, ""])
+      : exampleRows;
+
+    const guideRows = [
+      ["항목", "작성 규칙", "작성 예시 (그대로 복사해 사용 가능)"],
+      ["학년 / 학기", "숫자만 입력 (학년: 1~3, 학기: 1 또는 2)", "1, 2, 3 / 1, 2"],
+      ["구분(지정/선택)", "'지정' 또는 '선택' 중 하나만 입력", "지정 / 선택"],
+      ["선택그룹", "지정과목은 '학교지정', 선택과목은 반드시 [택N] 포함 (같은 묶음은 철자·띄어쓰기 통일)", "학교지정 / 예술[택1] / 1학기 [택3] / 1학기 [택1] / 1학기 교양[택1] / 2학기 [택3] / 2학기 [택4]"],
+      ["운영학점", "주당 시수(학점) 숫자 입력", "1, 2, 3, 4"],
+      ["정원교과(35개)", "아래 표준 교과명 중 하나를 정확히 입력", QUOTA_CATEGORIES.join(", ")],
+      ["", "", ""],
+      ["※ 참고", "현재 시트(작성예시_및_코드안내)는 안내용이며, 업로드 시 첫 번째 시트(편제표_입력양식)만 읽어들입니다.", "비고(작성팁) 열은 업로드 시 자동 무시됩니다."]
+    ];
+
+    const wb = window.XLSX.utils.book_new();
+    const wsMain = window.XLSX.utils.aoa_to_sheet([headers, ...mainRows]);
+    wsMain["!cols"] = [{ wch: 7 }, { wch: 7 }, { wch: 15 }, { wch: 18 }, { wch: 24 }, { wch: 10 }, { wch: 15 }, { wch: 46 }];
+    window.XLSX.utils.book_append_sheet(wb, wsMain, "편제표_입력양식");
+
+    const wsGuide = window.XLSX.utils.aoa_to_sheet([
+      ...guideRows,
+      ["", "", ""],
+      ["[전체 작성 예시]", "", ""],
+      headers,
+      ...exampleRows
+    ]);
+    wsGuide["!cols"] = [{ wch: 18 }, { wch: 48 }, { wch: 62 }];
+    window.XLSX.utils.book_append_sheet(wb, wsGuide, "작성예시_및_코드안내");
+
+    const fname = (!forceExampleOnly && curriculum.length > 0)
+      ? `${schoolName}_편제표_현재자료_및_작성예시.xlsx`
+      : `${schoolName}_편제표_업로드양식(예시포함).xlsx`;
+    window.XLSX.writeFile(wb, fname);
+    setToast(`📥 [${fname}] 양식을 다운로드했습니다! (1시트: 입력양식 · 2시트: 선택그룹 작성예시 및 35개 표준 교과코드)`);
   };
 
   // 2단계: 정원표 양식 다운로드 및 업로드
@@ -1827,29 +1908,128 @@ function TimetableStudioApp({ activeSchool, onLockSchool, onStartDemo, onExitDem
     );
   };
 
-const exportRandomRostersXLSX = (gradeNum, semNum) => {
+  // 시트명 특수문자 제거 + 31자 제한 + 중복 시트명 자동 회피 헬퍼
+  const makeUniqueExcelSheetName = (rawName, usedSet) => {
+    const cleaned = String(rawName || "시트").replace(/[\\/?*[\]:]/g, "").trim() || "시트";
+    let candidate = cleaned.slice(0, 31);
+    let seq = 2;
+    while (usedSet.has(candidate)) {
+      const suffix = `_${seq}`;
+      candidate = cleaned.slice(0, Math.max(1, 31 - suffix.length)) + suffix;
+      seq++;
+    }
+    usedSet.add(candidate);
+    return candidate;
+  };
+
+  // 분반 1개 출석부 시트 AOA 생성 헬퍼
+  const buildSectionRosterAOA = (gradeNum, semNum, subj, bucket) => {
+    const teacherName = parseAssignedTeacher(subj.teacherAssign || "", bucket.secNum, subj.dept, Number(quota[subj.dept] || 6));
+    const bandTxt = bucket.bandName ? ` (${bucket.bandName})` : "";
+    const checkCols = Array.from({ length: 10 }, (_, i) => `${i + 1}`);
+    const aoa = [
+      [`${schoolName} ${gradeNum}학년 ${semNum}학기 [${subj.name}] ${bucket.secNum}분반${bandTxt} 명렬표`],
+      [`선택그룹: ${subj.group}`, `담당교과: ${subj.dept}`, `담당교사: ${teacherName}`, `학점: ${subj.credits}학점`, `수강인원: ${(bucket.students || []).length}명`],
+      [],
+      ["연번", "학번", "성명", "성별", ...checkCols, "비고"]
+    ];
+    (bucket.students || []).forEach((st, idx) => {
+      aoa.push([
+        idx + 1,
+        st.studentId,
+        st.name,
+        st.gender || "",
+        ...checkCols.map(() => ""),
+        st.isUnassignedConflict ? "⚠️충돌확인" : ""
+      ]);
+    });
+    return aoa;
+  };
+
+  // [신규] 특정 과목의 특정 분반(1개 반) 또는 특정 과목 전체 분반만 엑셀(.xlsx) 단독 다운로드
+  const exportSingleSectionRosterXLSX = (gradeNum, semNum, subjId, targetSecNum = null) => {
+    if (!hasVerifiedStudents(gradeNum)) {
+      alert(`📥 [${gradeNum}학년] 업로드된 수강신청 엑셀 명단이 없습니다.`);
+      return;
+    }
+    const subj = curriculum.find(c => c.id === subjId);
+    const buckets = randomRosters[subjId] || [];
+    if (!subj || buckets.length === 0) {
+      alert("해당 과목의 분반 명단이 아직 생성되지 않았습니다. 먼저 [최적 과목군 탐색]을 실행해 주세요.");
+      return;
+    }
+    const targets = targetSecNum !== null ? buckets.filter(b => b.secNum === targetSecNum) : buckets;
+    if (targets.length === 0) return;
+
+    const wb = window.XLSX.utils.book_new();
+    const usedNames = new Set();
+    targets.forEach(b => {
+      const aoa = buildSectionRosterAOA(gradeNum, semNum, subj, b);
+      const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+      ws["!cols"] = [{ wch: 6 }, { wch: 11 }, { wch: 11 }, { wch: 6 }, ...Array.from({ length: 10 }, () => ({ wch: 5 })), { wch: 14 }];
+      const bTag = b.bandName ? `_${b.bandName.replace("타임", "")}` : "";
+      const sName = makeUniqueExcelSheetName(`${subj.name}_${b.secNum}분반${bTag}`, usedNames);
+      window.XLSX.utils.book_append_sheet(wb, ws, sName);
+    });
+
+    const safeSubj = String(subj.name).replace(/[\\/:*?"<>|]/g, "_");
+    const fileName = targetSecNum !== null
+      ? `${schoolName}_${gradeNum}학년_${semNum}학기_${safeSubj}_${targetSecNum}분반_명렬표.xlsx`
+      : `${schoolName}_${gradeNum}학년_${semNum}학기_${safeSubj}_전체분반_명렬표.xlsx`;
+    window.XLSX.writeFile(wb, fileName);
+    setToast(`📥 [${fileName}] 분반 명렬표 엑셀을 다운로드했습니다!`);
+  };
+
+  // [업그레이드] 학년·학기 전체 분반 명렬표 엑셀(.xlsx): 1시트 통합명단 + 과목·분반별 개별 시트 자동 생성
+  const exportRandomRostersXLSX = (gradeNum, semNum) => {
     if (!hasVerifiedStudents(gradeNum)) {
       alert(`📥 [${gradeNum}학년] 업로드된 수강신청 엑셀 명단이 없습니다.`);
       return;
     }
     const electives = curriculum.filter(c => c.grade === gradeNum && c.sem === semNum && c.type === "선택" && !c.closed && c.sections > 0);
-    const allRows = [["학년", "학기", "선택그룹", "과목명", "분반", "연번", "학번", "성명", "성별"]];
+    const allRows = [["학년", "학기", "선택그룹", "과목명", "분반", "타임", "연번", "학번", "성명", "성별", "비고"]];
+    const sectionSheets = [];
+
     electives.forEach(subj => {
       const buckets = randomRosters[subj.id] || [];
       buckets.forEach(b => {
-        b.students.forEach((st, idx) => {
-          allRows.push([`${gradeNum}학년`, `${semNum}학기`, subj.group, subj.name, `${b.secNum}분반`, idx + 1, st.studentId, st.name, st.gender]);
+        sectionSheets.push({ subj, bucket: b });
+        (b.students || []).forEach((st, idx) => {
+          allRows.push([
+            `${gradeNum}학년`, `${semNum}학기`, subj.group, subj.name, `${b.secNum}분반`,
+            b.bandName || "-", idx + 1, st.studentId, st.name, st.gender || "",
+            st.isUnassignedConflict ? "⚠️충돌확인" : ""
+          ]);
         });
       });
     });
+
     if (allRows.length === 1) {
-      alert("먼저 [🎲 학생 분리 반영 · 분반별 실명 무작위(랜덤) 배정 실행] 버튼을 눌러 명단을 생성해 주세요.");
+      alert("먼저 [① 미배정 제로 최적 과목군 탐색] 또는 [🎲 단순 무작위 재배정]으로 명단을 생성해 주세요.");
       return;
     }
+
     const wb = window.XLSX.utils.book_new();
-    const ws = window.XLSX.utils.aoa_to_sheet(allRows);
-    window.XLSX.utils.book_append_sheet(wb, ws, `${gradeNum}학년_${semNum}학기_분반명단`);
-    window.XLSX.writeFile(wb, `${schoolName}_${gradeNum}학년_${semNum}학기_선택과목_무작위분반명단.xlsx`);
+    const usedNames = new Set();
+
+    // 1번 시트: 전체 통합 명단
+    const wsAll = window.XLSX.utils.aoa_to_sheet(allRows);
+    wsAll["!cols"] = [{ wch: 8 }, { wch: 8 }, { wch: 15 }, { wch: 18 }, { wch: 8 }, { wch: 9 }, { wch: 6 }, { wch: 10 }, { wch: 10 }, { wch: 6 }, { wch: 12 }];
+    window.XLSX.utils.book_append_sheet(wb, wsAll, makeUniqueExcelSheetName(`${gradeNum}학년_${semNum}학기_전체명단`, usedNames));
+
+    // 2번~ 시트: 과목·분반별 개별 출석부 명렬표 시트
+    sectionSheets.forEach(({ subj, bucket }) => {
+      const aoa = buildSectionRosterAOA(gradeNum, semNum, subj, bucket);
+      const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+      ws["!cols"] = [{ wch: 6 }, { wch: 11 }, { wch: 11 }, { wch: 6 }, ...Array.from({ length: 10 }, () => ({ wch: 5 })), { wch: 14 }];
+      const bTag = bucket.bandName ? `_${bucket.bandName.replace("타임", "")}` : "";
+      const sName = makeUniqueExcelSheetName(`${subj.name}_${bucket.secNum}분반${bTag}`, usedNames);
+      window.XLSX.utils.book_append_sheet(wb, ws, sName);
+    });
+
+    const fName = `${schoolName}_${gradeNum}학년_${semNum}학기_분반별_명렬표(${sectionSheets.length}개분반).xlsx`;
+    window.XLSX.writeFile(wb, fName);
+    setToast(`📥 [${fName}] 다운로드 완료! (전체명단 + 각 분반별 ${sectionSheets.length}개 시트 자동 분리)`);
   };
 
 // =========================================================================
@@ -3397,7 +3577,152 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
       }
     });
     setLecturerHours(next);
+    // 이미 작성된 4단계 시수배분표에 신규 시간강사 행이 없으면 자동 추가
+    setCouncilSheet(prev => {
+      const updated = { ...prev };
+      Object.entries(updated).forEach(([sheetKey, rows]) => {
+        if (!Array.isArray(rows)) return;
+        const lastUs = sheetKey.lastIndexOf("_");
+        const gName = sheetKey.slice(0, lastUs);
+        const sNum = Number(sheetKey.slice(lastUs + 1));
+        const sKey = sNum === 1 ? "sem1" : "sem2";
+        const targetDepts = (MATRIX_DEPT_TABS[gName] || []).filter(d => d !== "통합사회" && d !== "통합과학");
+        const nextRows = [...rows];
+        let changed = false;
+        targetDepts.forEach(d => {
+          const lecH = Number(next[d]?.[sKey] || 0);
+          if (lecH > 0 && !nextRows.some(r => r.role === "시간강사" && r.dept === d)) {
+            nextRows.push({
+              id: `cr-lec-auto-${d}-${Date.now()}`,
+              dept: d,
+              name: String(next[d]?.name || `${d}강사`).split(",")[0].trim(),
+              role: "시간강사",
+              placeholder: `시간강사(${d} ${lecH}h)`,
+              targetHours: lecH,
+              cells: {}
+            });
+            changed = true;
+          }
+        });
+        if (changed) updated[sheetKey] = nextRows;
+      });
+      return updated;
+    });
     syncLecturersToTeacherList(next);
+  };
+
+  // [신규] 학기말 중등 정원 배정 체크용 교과별 정원외 기간제 · 시간강사 필요량 산출
+  const quotaForecastSummary = useMemo(() => {
+    const sharedMajors = new Set(["도덕", "역사", "지리", "일반사회", "물리", "화학", "생물", "지구과학"]);
+    const unitFT = Math.max(10, Number(fixedTermUnitHours) || 16);
+    const ftThreshold = Math.max(11, Math.round(unitFT * 0.72));
+
+    const byDept = {};
+    let totalQuota = 0;
+    let totalNeed1 = 0;
+    let totalNeed2 = 0;
+    let totalRecFixedTerm = 0;
+    let totalRecLecturerH = 0;
+
+    QUOTA_CATEGORIES.forEach(cat => {
+      if (cat === "통합사회" || cat === "통합과학") return;
+      const q = Number(quota[cat] || 0);
+      const req1 = hoursByDept[cat]?.sem1 || 0;
+      const req2 = hoursByDept[cat]?.sem2 || 0;
+      const sup1 = sharedMajors.has(cat) ? Number(sharedSupport[cat]?.sem1 || 0) : 0;
+      const sup2 = sharedMajors.has(cat) ? Number(sharedSupport[cat]?.sem2 || 0) : 0;
+      const tot1 = req1 + sup1;
+      const tot2 = req2 + sup2;
+      const avgNeed = (tot1 + tot2) / 2;
+      const basisNeed = quotaCalcBasis === "max" ? Math.max(tot1, tot2) : avgNeed;
+      const cap = q * avgTargetHours;
+      const shortage = Math.max(0, basisNeed - cap);
+
+      let recFixedTerm = 0;
+      let recLecturerH = 0;
+      if (shortage > 0) {
+        recFixedTerm = Math.floor(shortage / unitFT);
+        const rem = shortage - recFixedTerm * unitFT;
+        if (rem >= ftThreshold) {
+          recFixedTerm += 1;
+          recLecturerH = 0;
+        } else {
+          recLecturerH = Math.ceil(rem);
+        }
+      }
+
+      const curAvg1 = q > 0 ? tot1 / q : null;
+      const curAvg2 = q > 0 ? tot2 / q : null;
+      const curAvgYear = q > 0 ? avgNeed / q : null;
+
+      byDept[cat] = {
+        q, tot1, tot2, avgNeed, basisNeed, cap, shortage,
+        curAvg1, curAvg2, curAvgYear,
+        recFixedTerm, recLecturerH
+      };
+      totalQuota += q;
+      totalNeed1 += tot1;
+      totalNeed2 += tot2;
+      totalRecFixedTerm += recFixedTerm;
+      totalRecLecturerH += recLecturerH;
+    });
+
+    const g1Stu = Number(forecastFreshmen) || (classCounts[1] || 7) * 25;
+    const g2Stu = hasVerifiedStudents(2) ? riroStudents[2].length : (classCounts[2] || 7) * 25;
+    const g3Stu = hasVerifiedStudents(3) ? riroStudents[3].length : (classCounts[3] || 7) * 25;
+    const overallAvgYear = totalQuota > 0 ? (((totalNeed1 + totalNeed2) / 2) / totalQuota).toFixed(1) : "0.0";
+
+    return {
+      byDept, totalQuota, totalNeed1, totalNeed2, overallAvgYear,
+      totalRecFixedTerm, totalRecLecturerH,
+      g1Stu, g2Stu, g3Stu, totalStudents: g1Stu + g2Stu + g3Stu
+    };
+  }, [quota, hoursByDept, sharedSupport, avgTargetHours, fixedTermUnitHours, quotaCalcBasis, forecastFreshmen, classCounts, riroStudents, riroIsReal, riroSourceMeta, isDemoMode]);
+
+  // 학기말 중등 정원배정 검토자료 엑셀(.xlsx) 다운로드
+  const exportQuotaForecastXLSX = () => {
+    const basisLabel = quotaCalcBasis === "max" ? "최대학기 기준" : "1·2학기 연평균 기준";
+    const aoa = [
+      [`${schoolName} 차년도 중등 교원 정원 및 강사 배정 검토자료 (${basisLabel})`],
+      [`예상/신청 학생수: 1학년 ${quotaForecastSummary.g1Stu}명(${classCounts[1]}반) · 2학년 ${quotaForecastSummary.g2Stu}명(${classCounts[2]}반) · 3학년 ${quotaForecastSummary.g3Stu}명(${classCounts[3]}반) / 총 ${quotaForecastSummary.totalStudents}명`],
+      [`산출 기준: 정규 1인당 기준시수 ${avgTargetHours}h · 정원외 기간제 1인 기준 ${fixedTermUnitHours}h`],
+      [],
+      ["교과", "현재정원(명)", "1학기 총시수(h)", "2학기 총시수(h)", "연평균 시수(h)", "현재 1인당 평균(h)", "부족시수(h)", "정원외 기간제(명)", "시간강사 지원(h)", "판정 요약"]
+    ];
+
+    QUOTA_CATEGORIES.forEach(cat => {
+      if (cat === "통합사회" || cat === "통합과학") return;
+      const d = quotaForecastSummary.byDept[cat];
+      if (!d || (d.q === 0 && d.tot1 === 0 && d.tot2 === 0)) return;
+      const summaryTxt = d.shortage <= 0
+        ? "적정 (현재 정원 운영 가능)"
+        : `${d.recFixedTerm > 0 ? `정원외 기간제 ${d.recFixedTerm}명 ` : ""}${d.recLecturerH > 0 ? `시간강사 ${d.recLecturerH}h` : ""}`.trim();
+      aoa.push([
+        cat, d.q, d.tot1, d.tot2, Number(d.avgNeed.toFixed(1)),
+        d.curAvgYear !== null ? Number(d.curAvgYear.toFixed(1)) : "정원0",
+        Number(d.shortage.toFixed(1)), d.recFixedTerm, d.recLecturerH, summaryTxt
+      ]);
+    });
+
+    aoa.push([
+      "합계 / 전체 평균",
+      quotaForecastSummary.totalQuota,
+      quotaForecastSummary.totalNeed1,
+      quotaForecastSummary.totalNeed2,
+      Number(((quotaForecastSummary.totalNeed1 + quotaForecastSummary.totalNeed2) / 2).toFixed(1)),
+      Number(quotaForecastSummary.overallAvgYear),
+      "",
+      quotaForecastSummary.totalRecFixedTerm,
+      quotaForecastSummary.totalRecLecturerH,
+      `기간제 ${quotaForecastSummary.totalRecFixedTerm}명 + 강사 ${quotaForecastSummary.totalRecLecturerH}h`
+    ]);
+
+    const wb = window.XLSX.utils.book_new();
+    const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = [{ wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 12 }, { wch: 16 }, { wch: 15 }, { wch: 28 }];
+    window.XLSX.utils.book_append_sheet(wb, ws, "중등정원_배정검토");
+    window.XLSX.writeFile(wb, `${schoolName}_학기말_중등정원_및_강사배정_검토자료.xlsx`);
+    setToast(`📥 [${schoolName} 학기말 중등 정원·강사 배정 검토자료(.xlsx)]를 다운로드했습니다!`);
   };
 
   // =========================================================================
@@ -3533,8 +3858,18 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
     const netRegularHours = Math.max(0, totalGroupHours - groupLecturerHours);
     const avgPerTeacher = groupQuotaCount > 0 ? (netRegularHours / groupQuotaCount).toFixed(1) : "0.0";
 
-    // 하단 협의회 기입란 기본 행 수: 정규정원 + 시간강사 수 (최소 6행)
-    const defaultRowCount = Math.max(6, groupQuotaCount + activeLecturersInGroup.length);
+    const assignableDepts = targetDepts.filter(d => d !== "통합사회" && d !== "통합과학");
+    const deptBreakdown = assignableDepts
+      .map(d => ({
+        dept: d,
+        quota: Number(quota[d] || 0),
+        lecHours: Number(lecturerHours[d]?.[semKey] || 0),
+        lecName: lecturerHours[d]?.name || `${d}강사`
+      }))
+      .filter(x => assignableDepts.length <= 4 || x.quota > 0 || x.lecHours > 0 || subjectRows.some(sr => sr.dept === x.dept));
+
+    // 하단 협의회 기입란 기본 행 수: 정규정원 + 시간강사 수 (최소 4행)
+    const defaultRowCount = Math.max(4, groupQuotaCount + activeLecturersInGroup.length);
 
     return {
       colHeaders,
@@ -3549,6 +3884,8 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
       groupQuotaCount,
       groupLecturerHours,
       activeLecturersInGroup,
+      assignableDepts,
+      deptBreakdown,
       totalGroupHours,
       netRegularHours,
       avgPerTeacher,
@@ -3637,29 +3974,108 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
     setToast(`[${groupName}] 정원 및 시간강사 여부에 맞춰 선택과목 분반들을 가장 고르게 분산했습니다!`);
   };
 
-  // 현재 탭+학기의 하단 교과협의회 기입 행 가져오기 (없으면 정규교사+시간강사 기본 생성)
+  const calcCouncilRowSum = (row) =>
+    Object.values(row?.cells || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+
+  // [핵심] 4단계 시수배분표 하단 행(교사명·강사명·세부교과·시수) 변경 시
+  // 해당 교과의 정규정원(quota)과 시간강사 지원 시수(lecturerHours)에 실시간 자연 반영
+  const syncQuotaAndLecturerFromCouncil = (groupName, semNum, nextRows, forceDepts = null) => {
+    const semKey = semNum === 1 ? "sem1" : "sem2";
+    const assignableDepts = (MATRIX_DEPT_TABS[groupName] || ["국어"]).filter(d => d !== "통합사회" && d !== "통합과학");
+    const defaultDept = assignableDepts[0] || "국어";
+    const deptsToSync = Array.isArray(forceDepts)
+      ? Array.from(new Set(forceDepts.filter(d => assignableDepts.includes(d))))
+      : assignableDepts;
+
+    if (deptsToSync.length === 0) return;
+
+    setQuota(prev => {
+      const next = { ...prev };
+      deptsToSync.forEach(d => {
+        const regCnt = nextRows.filter(r => {
+          const rDept = r.dept || defaultDept;
+          if (rDept !== d || r.role === "시간강사") return false;
+          const rid = String(r.id || "");
+          const isPreSeededSlot = rid.startsWith("cr-") && !rid.startsWith("cr-extra-") && !rid.startsWith("cr-add-") && !rid.startsWith("cr-copy-");
+          return isPreSeededSlot || String(r.name || "").trim() !== "" || calcCouncilRowSum(r) > 0;
+        }).length;
+        next[d] = regCnt;
+      });
+      return next;
+    });
+
+    setLecturerHours(prev => {
+      const next = { ...prev };
+      deptsToSync.forEach(d => {
+        const lecRows = nextRows.filter(r => (r.dept || defaultDept) === d && r.role === "시간강사");
+        const sumH = lecRows.reduce((acc, r) => acc + calcCouncilRowSum(r), 0);
+        const namedLecs = lecRows.map(r => String(r.name || "").trim()).filter(Boolean);
+        const curObj = prev[d] || { sem1: 0, sem2: 0, name: `${d}강사` };
+        next[d] = {
+          ...curObj,
+          [semKey]: sumH,
+          name: namedLecs.length > 0 ? namedLecs.join(", ") : curObj.name
+        };
+      });
+      return next;
+    });
+  };
+
+  // 현재 탭+학기의 하단 교과협의회 기입 행 가져오기 (정원·시간강사·타 학기 교사명 자동 승계)
   const getCouncilRows = (groupName, semNum, mData) => {
     const sheetKey = `${groupName}_${semNum}`;
+    const assignableDepts = (MATRIX_DEPT_TABS[groupName] || ["국어"]).filter(d => d !== "통합사회" && d !== "통합과학");
+    const defaultDept = assignableDepts[0] || "국어";
+
     if (Array.isArray(councilSheet[sheetKey]) && councilSheet[sheetKey].length > 0) {
-      return councilSheet[sheetKey];
+      return councilSheet[sheetKey].map(r => (r.dept ? r : { ...r, dept: defaultDept }));
     }
-    const targetDepts = MATRIX_DEPT_TABS[groupName] || ["국어"];
-    const regNames = teachers.filter(t => targetDepts.includes(t.dept) && t.role !== "시간강사" && t.name.trim()).map(t => ({ name: t.name.trim(), role: t.role, dept: t.dept }));
+
+    // 다른 학기(1↔2학기)에 실제 입력된 선생님·강사 명단이 있으면 이름·교과·직위만 그대로 승계
+    const otherKey = `${groupName}_${semNum === 1 ? 2 : 1}`;
+    if (Array.isArray(councilSheet[otherKey]) && councilSheet[otherKey].length > 0) {
+      const meaningful = councilSheet[otherKey].filter(r => String(r.name || "").trim() !== "" || calcCouncilRowSum(r) > 0);
+      if (meaningful.length > 0) {
+        const copied = meaningful.map((r, idx) => ({
+          ...r,
+          id: `cr-copy-${semNum}-${idx}`,
+          dept: r.dept || defaultDept,
+          cells: {}
+        }));
+        while (copied.length < 4) {
+          copied.push({
+            id: `cr-extra-${copied.length}`,
+            dept: defaultDept,
+            name: "",
+            role: "정규교원",
+            placeholder: `${defaultDept}교사 ${copied.length + 1} 성함`,
+            cells: {}
+          });
+        }
+        return copied;
+      }
+    }
 
     const rows = [];
-    for (let i = 0; i < mData.groupQuotaCount; i++) {
-      const reg = regNames[i];
-      rows.push({
-        id: `cr-${i}`,
-        name: reg ? reg.name : "",
-        role: "정규교원",
-        placeholder: `${groupName.split("(")[0].replace("과", "")}교사${i + 1} 성함`,
-        cells: {}
-      });
-    }
+    assignableDepts.forEach(d => {
+      const qCnt = Number(quota[d] || 0);
+      const regForDept = teachers.filter(t => t.dept === d && t.role !== "시간강사" && t.name.trim());
+      for (let i = 0; i < qCnt; i++) {
+        rows.push({
+          id: `cr-${d}-${i}`,
+          dept: d,
+          name: regForDept[i]?.name.trim() || "",
+          role: regForDept[i]?.role || "정규교원",
+          placeholder: `${d}교사${i + 1} 성함`,
+          cells: {}
+        });
+      }
+    });
+
     mData.activeLecturersInGroup.forEach((lec, lIdx) => {
       rows.push({
-        id: `cr-lec-${lIdx}`,
+        id: `cr-lec-${lec.dept}-${lIdx}`,
+        dept: lec.dept,
         name: lec.name,
         role: "시간강사",
         placeholder: `시간강사(${lec.dept} ${lec.hours}h)`,
@@ -3667,12 +4083,14 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
         cells: {}
       });
     });
-    while (rows.length < 6) {
+
+    while (rows.length < 4) {
       rows.push({
         id: `cr-extra-${rows.length}`,
+        dept: defaultDept,
         name: "",
         role: "정규교원",
-        placeholder: `교사 ${rows.length + 1} 성함`,
+        placeholder: `${defaultDept}교사 ${rows.length + 1} 성함`,
         cells: {}
       });
     }
@@ -3682,38 +4100,52 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
   const updateCouncilRow = (groupName, semNum, mData, rowIdx, updater) => {
     const sheetKey = `${groupName}_${semNum}`;
     const current = getCouncilRows(groupName, semNum, mData);
+    const oldRow = current[rowIdx];
     const nextRows = current.map((r, idx) => idx === rowIdx ? updater(r) : r);
+    const newRow = nextRows[rowIdx];
     setCouncilSheet(prev => ({ ...prev, [sheetKey]: nextRows }));
+    syncQuotaAndLecturerFromCouncil(groupName, semNum, nextRows, [oldRow?.dept, newRow?.dept].filter(Boolean));
   };
 
   const addCouncilTeacherRow = (groupName, semNum, mData, isLecturer = false) => {
     const sheetKey = `${groupName}_${semNum}`;
     const current = getCouncilRows(groupName, semNum, mData);
+    const assignableDepts = (MATRIX_DEPT_TABS[groupName] || ["국어"]).filter(d => d !== "통합사회" && d !== "통합과학");
+    const defaultDept = assignableDepts[0] || "국어";
     const nextRows = [
       ...current,
       {
         id: `cr-add-${Date.now()}`,
-        name: isLecturer ? `${groupName.slice(0, 2)}강사` : "",
+        dept: defaultDept,
+        name: isLecturer ? `${defaultDept}강사` : "",
         role: isLecturer ? "시간강사" : "정규교원",
-        placeholder: isLecturer ? "시간강사 성함" : `교사 ${current.length + 1} 성함`,
+        placeholder: isLecturer ? "시간강사 성함" : `${defaultDept}교사 ${current.length + 1} 성함`,
         cells: {}
       }
     ];
     setCouncilSheet(prev => ({ ...prev, [sheetKey]: nextRows }));
+    syncQuotaAndLecturerFromCouncil(groupName, semNum, nextRows, [defaultDept]);
   };
 
-  // [신규] 4단계 하단 협의회 표에 상단 시수를 바탕으로 1/N + 시간강사 자동 채우기(초안 생성)
+  const removeCouncilTeacherRow = (groupName, semNum, mData, rowIdx) => {
+    const sheetKey = `${groupName}_${semNum}`;
+    const current = getCouncilRows(groupName, semNum, mData);
+    if (current.length <= 1) return;
+    const removed = current[rowIdx];
+    const nextRows = current.filter((_, idx) => idx !== rowIdx);
+    setCouncilSheet(prev => ({ ...prev, [sheetKey]: nextRows }));
+    syncQuotaAndLecturerFromCouncil(groupName, semNum, nextRows, [removed?.dept].filter(Boolean));
+  };
+
+  // 4단계 하단 협의회 표에 상단 시수를 바탕으로 1/N + 시간강사 자동 채우기(초안 생성)
   const autoFillCouncilSheetDraft = (groupName, semNum, mData) => {
     const sheetKey = `${groupName}_${semNum}`;
-    const currentRows = getCouncilRows(groupName, semNum, mData).map((r, idx) => ({
+    const currentRows = getCouncilRows(groupName, semNum, mData).map(r => ({
       ...r,
-      name: r.name.trim() || (r.role === "시간강사" ? r.placeholder : `${groupName.slice(0, 2)}교사${idx + 1}`),
       cells: {}
     }));
-
     const rowTotals = currentRows.map(() => 0);
 
-    // 각 열(1-1 ~ 3-7)의 과목별 시수를 교사들에게 배분 (시간강사가 있으면 시간강사 목표 시수만큼 먼저 배분)
     mData.colHeaders.forEach((ch, colIdx) => {
       mData.subjectRows.forEach(sr => {
         const cnt = sr.cellTeacherCounts[colIdx] || 0;
@@ -3721,19 +4153,26 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
 
         const usedTeachersInCol = new Set();
         for (let k = 0; k < cnt; k++) {
-          // 1순위: 아직 목표시수를 못 채운 시간강사
           let chosenIdx = currentRows.findIndex((r, rIdx) =>
             r.role === "시간강사" &&
             !usedTeachersInCol.has(rIdx) &&
+            (r.dept === sr.dept || sr.dept === "통합사회" || sr.dept === "통합과학") &&
             rowTotals[rIdx] + sr.credits <= (r.targetHours || 12)
           );
-          // 2순위: 현재 누적 시수가 가장 적은 정규교사
           if (chosenIdx === -1) {
-            const candidates = currentRows
+            const sameDeptCands = currentRows
               .map((r, rIdx) => ({ r, rIdx, load: rowTotals[rIdx] }))
-              .filter(x => !usedTeachersInCol.has(x.rIdx) && x.r.role !== "시간강사")
+              .filter(x => !usedTeachersInCol.has(x.rIdx) && x.r.role !== "시간강사" && x.r.dept === sr.dept)
               .sort((a, b) => a.load - b.load);
-            chosenIdx = candidates[0]?.rIdx ?? 0;
+            if (sameDeptCands.length > 0) {
+              chosenIdx = sameDeptCands[0].rIdx;
+            } else {
+              const allCands = currentRows
+                .map((r, rIdx) => ({ r, rIdx, load: rowTotals[rIdx] }))
+                .filter(x => !usedTeachersInCol.has(x.rIdx) && x.r.role !== "시간강사")
+                .sort((a, b) => a.load - b.load);
+              chosenIdx = allCands[0]?.rIdx ?? 0;
+            }
           }
           usedTeachersInCol.add(chosenIdx);
           const curVal = Number(currentRows[chosenIdx].cells[ch.key] || 0);
@@ -3743,50 +4182,68 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
       });
     });
 
-    setCouncilSheet(prev => ({ ...prev, [sheetKey]: currentRows }));
-    setToast(`[${groupName}] 하단 협의회 기입란에 시간강사 및 1/N 균등 시수 초안을 자동 작성했습니다! 필요시 숫자와 이름을 수정하세요.`);
+    const finalizedRows = currentRows.map((r, idx) => ({
+      ...r,
+      name: r.name.trim() || (rowTotals[idx] > 0 ? (r.role === "시간강사" ? `${r.dept}강사` : `${r.dept}교사${idx + 1}`) : "")
+    }));
+
+    setCouncilSheet(prev => ({ ...prev, [sheetKey]: finalizedRows }));
+    syncQuotaAndLecturerFromCouncil(groupName, semNum, finalizedRows);
+    setToast(`[${groupName}] 하단 기입란에 1/N 균등 초안을 작성하고 정원·시간강사 시수를 자동 반영했습니다!`);
   };
 
-  // [핵심] 4단계 하단 협의회 기입 결과를 5단계 과목별 담당교사 및 교사 목록에 즉시 반영!
+  // [핵심] 4단계 하단 협의회 기입 결과 → 정원·강사 반영 + 5단계(교사제약) 즉시 연동
   const applyCouncilSheetToStep5 = (groupName, semNum, mData) => {
-    const rows = getCouncilRows(groupName, semNum, mData).filter(r => r.name.trim() && Object.values(r.cells || {}).some(v => Number(v) > 0));
+    const allRows = getCouncilRows(groupName, semNum, mData);
+    const rows = allRows.filter(r => r.name.trim() && calcCouncilRowSum(r) > 0);
     if (rows.length === 0) {
-      alert("하단 협의회 기입란에 교사 성함과 배당 시수(숫자)를 먼저 입력하거나 [⚡ 하단 기입란 1/N 자동 채우기]를 눌러주세요.");
+      alert("하단 기입란에 교사(또는 시간강사) 성함과 배당 시수(숫자)를 먼저 입력하거나 [⚡ 하단 기입란 1/N 자동 채우기]를 눌러주세요.");
       return;
     }
 
-    const targetDepts = MATRIX_DEPT_TABS[groupName] || ["국어"];
+    syncQuotaAndLecturerFromCouncil(groupName, semNum, allRows);
 
-    // 1) 입력된 교사들을 5단계 teachers 목록에 자동 등록/동기화
+    const assignableDepts = (MATRIX_DEPT_TABS[groupName] || ["국어"]).filter(d => d !== "통합사회" && d !== "통합과학");
+    const fallbackDept = assignableDepts[0] || "국어";
+
     const nextTeachers = [...teachers];
     rows.forEach(r => {
       const cleanName = r.name.trim();
-      const exists = nextTeachers.some(t => t.name === cleanName);
-      if (!exists) {
+      const rowDept = r.dept || fallbackDept;
+      const rowHours = calcCouncilRowSum(r);
+      const exIdx = nextTeachers.findIndex(t => t.name === cleanName);
+      if (exIdx === -1) {
         nextTeachers.push({
           id: `t-council-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: cleanName,
-          dept: targetDepts[0] === "통합사회" ? "일반사회" : targetDepts[0] === "통합과학" ? "물리" : targetDepts[0],
+          dept: rowDept,
           role: r.role || "정규교원",
-          maxPerDay: 4,
+          maxPerDay: r.role === "시간강사" ? 6 : 4,
           preferBlock: r.role === "시간강사",
+          concentrateDays: r.role === "시간강사",
+          preferDays: [],
           offDays: r.role === "시간강사" ? ["금"] : [],
           offSlots: [],
-          memo: `4단계 [${groupName}] 협의회 시수배분표 연동`
+          memo: `4단계 [${groupName}] 시수배분표 연동 (${semNum}학기 ${rowHours}h)`
         });
+      } else {
+        nextTeachers[exIdx] = {
+          ...nextTeachers[exIdx],
+          dept: rowDept,
+          role: r.role || nextTeachers[exIdx].role,
+          memo: `4단계 [${groupName}] 시수배분표 연동 (${semNum}학기 ${rowHours}h)`
+        };
       }
     });
     setTeachers(nextTeachers);
 
-    // 2) 각 열(1-1 ~ 3-7)에 기입된 교사 시수를 해당 열의 과목 분반에 매칭하여 teacherAssign 문자열 생성
-    // 열별로 어떤 교사가 몇 시간씩 들어가는지 큐(Queue) 생성
     const colTeacherPool = {};
     mData.colHeaders.forEach(ch => {
       colTeacherPool[ch.key] = [];
       rows.forEach(r => {
         const h = Number(r.cells?.[ch.key] || 0);
         if (h > 0) {
-          colTeacherPool[ch.key].push({ name: r.name.trim(), remHours: h });
+          colTeacherPool[ch.key].push({ name: r.name.trim(), dept: r.dept || fallbackDept, remHours: h });
         }
       });
     });
@@ -3802,8 +4259,11 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
 
         const pool = colTeacherPool[ch.key] || [];
         for (let k = 0; k < cnt; k++) {
-          // 남은 시수가 과목 학점 이상인 교사 우선 매칭
-          let found = pool.find(p => p.remHours >= sr.credits) || pool.find(p => p.remHours > 0) || pool[0];
+          let found =
+            pool.find(p => p.dept === sr.dept && p.remHours >= sr.credits) ||
+            pool.find(p => p.remHours >= sr.credits) ||
+            pool.find(p => p.remHours > 0) ||
+            pool[0];
           const tName = found ? found.name : rows[(secSeq - 1) % rows.length].name.trim();
           if (found) found.remHours = Math.max(0, found.remHours - sr.credits);
 
@@ -3825,7 +4285,7 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
     });
 
     setCurriculum(nextCurr);
-    setToast(`[${groupName}] 4단계 협의회 기입 결과(${rows.length}명)가 5단계 과목별 담당교사 및 교사 명단에 완벽히 반영되었습니다!`);
+    setToast(`✅ [${groupName}] 정원·강사 시수 반영 및 ${rows.length}명 담당교사 배정이 5단계(교사제약)에 완료되었습니다!`);
   };
 
   // [신규] 4단계 교과협의회용 A4 가로 인쇄 (사진 image_e44881.jpg 와 100% 동일한 양식)
@@ -3975,7 +4435,8 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
       QUOTA_CATEGORIES.forEach(cat => {
         const h = Number(lecturerHours[cat]?.[semKey] || 0);
         if (h > 0) {
-          remLecHours[cat] = { name: lecturerHours[cat]?.name || `${cat}강사`, rem: h };
+          const firstLecName = String(lecturerHours[cat]?.name || `${cat}강사`).split(",")[0].trim() || `${cat}강사`;
+          remLecHours[cat] = { name: firstLecName, rem: h };
         }
       });
 
@@ -5762,13 +6223,12 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
 
       <h2>1. 전체 업무 흐름도 (순서도)</h2>
       <div class="flow-wrap">
-        <div class="flow-card"><span class="flow-num">STEP 1</span><div class="flow-title">기초 · 체육관 · 편제표</div><div class="flow-desc">학급수·요일별 교시·창체·체육관 제한 및 편제표 등록</div></div>
-        <div class="flow-card"><span class="flow-num">STEP 2</span><div class="flow-title">수강신청 · 분반 산출</div><div class="flow-desc">2·3학년 엑셀 업로드 → 최소·최대 인원 기준 분반 수 확정</div></div>
-        <div class="flow-card"><span class="flow-num">STEP 3</span><div class="flow-title">교원 정원 · 강사 산출</div><div class="flow-desc">확정 분반 기준 과부족 판정 · 통합지원(1/N) · 시간강사 등록</div></div>
-        <div class="flow-card"><span class="flow-num">STEP 4</span><div class="flow-title">선택과목군 · 명렬표</div><div class="flow-desc">제약 설정 → 미배정 0명 탐색(제1~5안) → 명렬표·이동표 인쇄</div></div>
-        <div class="flow-card"><span class="flow-num">STEP 5</span><div class="flow-title">교과협의회 시수배분</div><div class="flow-desc">시수배분표 A4 인쇄 → 협의 결과 입력 → 6단계 자동 반영</div></div>
-        <div class="flow-card"><span class="flow-num">STEP 6</span><div class="flow-title">교사 배정 · 제약조건</div><div class="flow-desc">담당교사 확인 + 공강요일·배제교시·블록타임 설정</div></div>
-        <div class="flow-card"><span class="flow-num">STEP 7</span><div class="flow-title">시간표 완성 · 출력</div><div class="flow-desc">30회 최적 탐색 · 체육관 분산 · 안전 맞교체 · 엑셀·A4 인쇄</div></div>
+        <div class="flow-card"><span class="flow-num">STEP 1</span><div class="flow-title">기초 편제표</div><div class="flow-desc">학급수·교시·창체·체육관 제한 및 편제표 등록 (+학기말 정원체크)</div></div>
+        <div class="flow-card"><span class="flow-num">STEP 2</span><div class="flow-title">수강신청 및 분반</div><div class="flow-desc">2·3학년 엑셀 업로드·검수 → 기준인원 분반 확정 (+학기말 정원체크)</div></div>
+        <div class="flow-card"><span class="flow-num">STEP 3</span><div class="flow-title">과목군 명렬표</div><div class="flow-desc">실무 제약 설정 → 미배정 0명 탐색(제1~5안) → 명렬표·이동표 인쇄</div></div>
+        <div class="flow-card"><span class="flow-num">STEP 4</span><div class="flow-title">시수배분표(정원·강사)</div><div class="flow-desc">교사명·강사명·시수 입력 시 정원 및 강사시수 자동 반영 → 5단계 연동</div></div>
+        <div class="flow-card"><span class="flow-num">STEP 5</span><div class="flow-title">교사제약</div><div class="flow-desc">담당교사 확인 + 공강요일·배제교시·블록타임·요일몰아주기 설정</div></div>
+        <div class="flow-card"><span class="flow-num">STEP 6</span><div class="flow-title">시간표 완성</div><div class="flow-desc">30회 최적 탐색 · 7대 오류검증 · 안전 맞교체 · 엑셀(13시트)·A4 인쇄</div></div>
       </div>
 
       <h2>2. 상단 공통 관리 메뉴 (타 학교 전환 및 백업)</h2>
@@ -5884,13 +6344,12 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
 
   const councilGrandTotal = useMemo(() => councilColSums.reduce((a, b) => a + b, 0), [councilColSums]);
 
-  // 단계별 완료 상태 자동 판별 (상단 7단계 네비게이션 초록 점 표시용)
+  // 단계별 완료 상태 자동 판별 (상단 6단계 네비게이션 초록 점 표시용)
   const stepStatus = useMemo(() => ({
     step1: curriculum.length > 0 && totalWeeklyPeriods >= 25 && totalWeeklyPeriods <= 40,
     step2_enroll: (hasVerifiedStudents(2) || hasVerifiedStudents(3)) && curriculum.some(c => c.type === "선택" && !c.closed && c.sections > 0),
-    step2: Object.values(quota).reduce((a, b) => a + Number(b || 0), 0) > 0 && (hasVerifiedStudents(2) || hasVerifiedStudents(3)),
     step3: Object.keys(randomRosters).length > 0 && (!bandOptReport || bandOptReport.totalUnassignedStudents === 0),
-    step4: Object.keys(councilSheet).length > 0,
+    step4: Object.keys(councilSheet).length > 0 || Object.values(quota).reduce((a, b) => a + Number(b || 0), 0) > 0,
     step5: curriculum.filter(c => !c.closed && c.sections > 0).some(c => (c.teacherAssign || "").trim().length > 0),
     step6: !!masterSchedule && masterSchedule.hardConflictCount === 0 && (!finalAuditReport || finalAuditReport.criticalCount === 0)
   }), [curriculum, totalWeeklyPeriods, quota, riroIsReal, riroSourceMeta, riroStudents, randomRosters, bandOptReport, councilSheet, masterSchedule, finalAuditReport]);
@@ -6494,7 +6953,7 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
     wsAllClass.getColumn(2).width = 5;
     wsAllClass.getColumn(3).width = 7;
     roomCols.forEach((_, i) => { wsAllClass.getColumn(4 + i).width = 13.5; });
-    wsAllClass.getColumn(lastRoomColIdx + 1).width = 3;
+    wsAllClass.getColumn(lastRoomColIdx + 2).width = 3;
     sumHeaders.forEach((_, i) => { wsAllClass.getColumn(sumStartCol + i).width = i === 0 ? 11 : 7.5; });
 
     // -----------------------------------------------------------------------
@@ -7006,7 +7465,7 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
           <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="no-wrap-badge rounded-md bg-[#f0ecfa] px-2.5 py-1 text-xs font-bold text-brand">고교학점제 7단계 표준 프로세스</span>
+                <span className="no-wrap-badge rounded-md bg-[#f0ecfa] px-2.5 py-1 text-xs font-bold text-brand">고교학점제 6단계 표준 프로세스</span>
                 {onLockSchool && (
                   <button
                     type="button"
@@ -7069,17 +7528,16 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                 onClick={openUserGuidePDF}
                 className="rounded-xl border-2 border-brand bg-[#faf8fe] px-3.5 py-2 text-xs font-extrabold text-brand shadow-sm hover:bg-brand hover:text-white transition-all"
               >
-                📘 7단계 실무 매뉴얼 (PDF)
+                📘 6단계 실무 매뉴얼 (PDF)
               </button>
               <div className="flex flex-wrap gap-1 rounded-xl bg-paper p-1.5 border border-line">
                 {[
-                  ["step1", "1. 기초·편제표"],
-                  ["step2_enroll", "2. 수강신청·분반"],
-                  ["step2", "3. 정원·강사"],
-                  ["step3", "4. 과목군·명렬표"],
-                  ["step4", "5. 시수배분표"],
-                  ["step5", "6. 교사·제약"],
-                  ["step6", "7. 시간표 완성"]
+                  ["step1", "1. 기초 편제표"],
+                  ["step2_enroll", "2. 수강신청 및 분반"],
+                  ["step3", "3. 과목군 명렬표"],
+                  ["step4", "4. 시수배분표(정원·강사)"],
+                  ["step5", "5. 교사제약"],
+                  ["step6", "6. 시간표 완성"]
                 ].map(([k, label]) => (
                   <button
                     key={k}
@@ -7105,21 +7563,21 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                   <span className="text-xs font-extrabold text-amber-950">실제 학교 데이터에 저장되지 않으니 아래 순서대로 마음껏 눌러보세요!</span>
                 </div>
                 <p className="text-[11px] font-semibold text-amber-900">
-                  👉 <strong>① 2단계</strong> 분반 확인 → <strong>② 3단계</strong> 정원·시수 확인 → <strong>③ 4단계</strong> [미배정 제로 최적 과목군 탐색] → <strong>④ 7단계</strong> [🔥 AI 최적 시간표 탐색]!
+                  👉 <strong>① 2단계</strong> 분반·정원체크 → <strong>② 3단계</strong> [미배정 제로 과목군 탐색] → <strong>③ 4단계</strong> 시수배분(정원·강사) → <strong>④ 6단계</strong> [🔥 AI 최적 시간표 탐색]!
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button type="button" onClick={() => setTab("step2_enroll")} className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold ${tab === "step2_enroll" ? "bg-amber-600 text-white" : "bg-white border border-amber-300 text-amber-900 hover:bg-amber-100"}`}>
-                  ① 2단계 분반 확인
-                </button>
-                <button type="button" onClick={() => setTab("step2")} className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold ${tab === "step2" ? "bg-amber-600 text-white" : "bg-white border border-amber-300 text-amber-900 hover:bg-amber-100"}`}>
-                  ② 3단계 정원·시수
+                  ① 2단계 분반
                 </button>
                 <button type="button" onClick={() => setTab("step3")} className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold ${tab === "step3" ? "bg-amber-600 text-white" : "bg-white border border-amber-300 text-amber-900 hover:bg-amber-100"}`}>
-                  ③ 4단계 과목군 탐색
+                  ② 3단계 과목군
+                </button>
+                <button type="button" onClick={() => setTab("step4")} className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold ${tab === "step4" ? "bg-amber-600 text-white" : "bg-white border border-amber-300 text-amber-900 hover:bg-amber-100"}`}>
+                  ③ 4단계 시수배분(정원·강사)
                 </button>
                 <button type="button" onClick={() => setTab("step6")} className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold ${tab === "step6" ? "bg-amber-600 text-white" : "bg-white border border-amber-300 text-amber-900 hover:bg-amber-100"}`}>
-                  ④ 7단계 시간표 생성
+                  ④ 6단계 시간표 생성
                 </button>
                 <button type="button" onClick={onExitDemoToRegister} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-sm hover:bg-emerald-700">
                   🏫 체험 마치고 우리 학교 등록 →
@@ -7457,10 +7915,18 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                     </button>
                     <button
                       type="button"
-                      onClick={() => downloadCSV(`${schoolName}_편제표_업로드양식.csv`, ["학년", "학기", "구분(지정/선택)", "선택그룹", "과목명", "운영학점", "정원교과(33개)"], curriculum.map(c => [c.grade, c.sem, c.type, c.group, c.name, c.credits, c.dept]))}
+                      onClick={() => downloadCurriculumTemplateXLSX(false)}
                       className="rounded-xl border border-[#dcd3ee] bg-white px-3.5 py-2 text-xs font-bold text-[#493b7a] hover:bg-[#f4f1fa]"
                     >
-                      📥 편제표 양식 다운로드
+                      📥 편제표 양식(.xlsx · 예시포함)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuotaCheckModal(true)}
+                      className="rounded-xl border-2 border-amber-500 bg-amber-50 px-3.5 py-2 text-xs font-extrabold text-amber-900 hover:bg-amber-500 hover:text-white transition-all"
+                      title="학기말 중등 정원 배정 시 내년 신청 학생수 대비 정원외 기간제·시간강사 필요량을 점검합니다"
+                    >
+                      📊 학기말 중등 정원·강사 배정 체크
                     </button>
                     <label className="cursor-pointer rounded-xl bg-brand px-4 py-2 text-xs font-bold text-white hover:bg-[#54419f] whitespace-nowrap">
                       {aiBusy ? "⏳ AI 편제표 분석 중..." : "📤 편제표 업로드 (PDF / 엑셀)"}
@@ -7472,6 +7938,18 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2 text-[11px] text-indigo-950 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    💡 <strong>편제표 입력 예시:</strong> 구분은 <code>지정</code> 또는 <code>선택</code> · 선택그룹은{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 border border-indigo-200 font-bold">학교지정</code>{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 border border-indigo-200 font-bold">예술[택1]</code>{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 border border-indigo-200 font-bold">1학기 [택3]</code>{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 border border-indigo-200 font-bold">1학기 [택1]</code>{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 border border-indigo-200 font-bold">1학기 교양[택1]</code>{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 border border-indigo-200 font-bold">2학기 [택4]</code> 형식으로 기입하면 <code>[택N]</code>이 자동 인식됩니다.
+                  </span>
                 </div>
 
                 <div className="overflow-x-auto">
@@ -7903,23 +8381,30 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
 
               <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs font-bold text-indigo-950">
-                  💡 2·3학년 1·2학기 분반 수가 결정되었다면, 이제 <strong>3단계(정원·강사)</strong>에서 교과군별 시수 과부족과 시간강사를 정확히 산출한 뒤 <strong>4단계(과목군·명렬표)</strong>에서 미배정 0명 과목군을 묶으세요.
+                  💡 분반 수가 결정되었다면 바로 <strong>3단계(과목군 명렬표)</strong>로 넘어가세요. 학기말 <strong>중등 교원 정원 배정</strong> 자료가 필요할 때는 우측 전용 체크 도구를 열면 됩니다.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => { setTab("step2"); window.scrollTo({ top: 0, behavior: "smooth" }); }}
-                  className="rounded-xl bg-brand px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-[#54419f]"
-                >
-                  👉 3단계: 정원·시간강사 시수 과부족 분석하기 →
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuotaCheckModal(true)}
+                    className="rounded-xl border-2 border-amber-500 bg-amber-50 px-4 py-2 text-xs font-extrabold text-amber-900 hover:bg-amber-500 hover:text-white transition-all"
+                  >
+                    📊 학기말 중등 정원·강사 배정 체크
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTab("step3"); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                    className="rounded-xl bg-brand px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-[#54419f]"
+                  >
+                    👉 3단계: 과목군 명렬표 편성하기 →
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
-          {/* =====================================================================
-              3단계: 확정 분반 기반 교과군별 정원 · 시간강사 · 시수 과부족 분석
-             ===================================================================== */}
-          {tab === "step2" && (
+          {/* 구 3단계 비활성화 (학기말 중등 정원·강사 배정 체크 전용 모달로 이전 완료) */}
+          {false && (
             <div className="space-y-5">
               <section className={`${PANEL} p-5 space-y-4`}>
                 <div className="flex flex-wrap items-center justify-between gap-4">
@@ -8362,10 +8847,10 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
               <section className={`${PANEL} p-5 space-y-4`}>
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <span className="no-wrap-badge rounded-md bg-[#f0ecfa] px-2.5 py-1 text-xs font-bold text-brand">4단계 · 확정 정원·강사 및 분반 기반 미배정 0명 선택과목군 편성 & 명렬표 출력</span>
+                    <span className="no-wrap-badge rounded-md bg-[#f0ecfa] px-2.5 py-1 text-xs font-bold text-brand">3단계 · 선택과목군 편성(미배정 0명) & 분반별 명렬표 출력</span>
                     <h2 className="mt-2 text-lg font-bold text-ink">🎯 선택과목군(타임) 최적 조합 탐색 · 실무 제약 · 분반 명렬표 출력</h2>
                     <p className="text-xs text-slate-500">
-                      2단계에서 확정한 분반 수와 3단계에서 등록한 정원·시간강사 피크를 동시에 반영하여 <strong>미배정 0명 + 시간표 편성 최적 조합</strong>을 탐색합니다.
+                      2단계에서 확정한 분반 수를 바탕으로 <strong>미배정 0명 + 시간표 편성 최적 조합</strong>을 탐색하고, <strong>분반별 엑셀·A4 출석부 명렬표</strong>를 즉시 출력합니다.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -8378,10 +8863,17 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                     </button>
                     <button
                       type="button"
-                      onClick={() => setTab("step2")}
-                      className="rounded-xl border border-[#dcd3ee] bg-white px-3 py-2 text-xs font-bold text-[#493b7a] hover:bg-[#f4f1fa]"
+                      onClick={() => setShowQuotaCheckModal(true)}
+                      className="rounded-xl border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-extrabold text-amber-900 hover:bg-amber-500 hover:text-white"
                     >
-                      👈 3단계(정원·강사) 확인
+                      📊 중등 정원·강사 체크
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab("step4")}
+                      className="rounded-xl bg-brand px-3 py-2 text-xs font-extrabold text-white hover:bg-[#54419f]"
+                    >
+                      👉 4단계: 시수배분표(정원·강사) →
                     </button>
                   </div>
                 </div>
@@ -8567,8 +9059,9 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                         type="button"
                         onClick={() => exportRandomRostersXLSX(activeGrade, activeSem)}
                         className="rounded-xl border-2 border-brand bg-white px-3.5 py-2.5 text-xs font-extrabold text-brand hover:bg-brand hover:text-white"
+                        title="전체 통합 시트 + 과목·분반별 개별 시트로 나뉜 엑셀 파일을 다운로드합니다"
                       >
-                        📥 분반 명단 엑셀(.xlsx)
+                        📥 전체 분반별 시트 엑셀(.xlsx)
                       </button>
                       <button
                         type="button"
@@ -8746,7 +9239,14 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                                 ({riroIsReal[activeGrade] ? "✅ 리로스쿨 업로드 실명 기준" : "💡 가상 시뮬레이션 학생 풀 기준"})
                               </span>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => exportSingleSectionRosterXLSX(activeGrade, activeSem, previewRosterSubj, null)}
+                                className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-emerald-700"
+                              >
+                                📥 이 과목 전체분반 엑셀
+                              </button>
                               {!rosterLocked[`${activeGrade}_${activeSem}`] && (
                                 <button
                                   type="button"
@@ -8768,11 +9268,21 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                           <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                             {randomRosters[previewRosterSubj].map(b => (
                               <div key={b.secNum} className="rounded-xl border border-line bg-white p-3 space-y-2 shadow-sm">
-                                <div className="flex items-center justify-between border-b border-line pb-1">
+                                <div className="flex items-center justify-between gap-1 border-b border-line pb-1">
                                   <span className="text-xs font-extrabold text-brand">
                                     {b.secNum}분반 {b.bandName ? `(${b.bandName})` : ""}
                                   </span>
-                                  <span className="text-[11px] font-bold text-slate-600">총 {b.students.length}명</span>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-bold text-slate-600">총 {b.students.length}명</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => exportSingleSectionRosterXLSX(activeGrade, activeSem, previewRosterSubj, b.secNum)}
+                                      className="rounded border border-emerald-400 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-800 hover:bg-emerald-600 hover:text-white"
+                                      title={`${b.secNum}분반 명단만 엑셀(.xlsx)로 다운로드`}
+                                    >
+                                      📥 엑셀
+                                    </button>
+                                  </div>
                                 </div>
                                 <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
                                   {b.students.map((st, idx) => (
@@ -8979,22 +9489,41 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                                                     <span className="text-xs font-extrabold text-brand">
                                                       👥 [{row.name}] 분반별 배정 학생 실명 명단 (총 {row.totalSections}개 분반 · {subjBuckets.reduce((a, b) => a + b.students.length, 0)}명)
                                                     </span>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => setPreviewRosterSubj(null)}
-                                                      className="rounded-lg border border-line bg-paper px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-200"
-                                                    >
-                                                      ✕ 명단 닫기
-                                                    </button>
+                                                    <div className="flex items-center gap-1.5">
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => exportSingleSectionRosterXLSX(activeGrade, activeSem, row.subjId, null)}
+                                                        className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-emerald-700"
+                                                      >
+                                                        📥 이 과목 전체분반 엑셀
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => setPreviewRosterSubj(null)}
+                                                        className="rounded-lg border border-line bg-paper px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-200"
+                                                      >
+                                                        ✕ 명단 닫기
+                                                      </button>
+                                                    </div>
                                                   </div>
                                                   <div className="grid gap-2.5 md:grid-cols-2 lg:grid-cols-3">
                                                     {subjBuckets.map(b => (
                                                       <div key={b.secNum} className="rounded-xl border border-line bg-paper p-2.5 space-y-1.5">
-                                                        <div className="flex items-center justify-between border-b border-line pb-1">
+                                                        <div className="flex items-center justify-between gap-1 border-b border-line pb-1">
                                                           <span className="text-xs font-extrabold text-brand">
                                                             {b.secNum}분반 {b.bandName ? `(${b.bandName})` : ""}
                                                           </span>
-                                                          <span className="text-[11px] font-bold text-slate-600">{b.students.length}명</span>
+                                                          <div className="flex items-center gap-1.5">
+                                                            <span className="text-[11px] font-bold text-slate-600">{b.students.length}명</span>
+                                                            <button
+                                                              type="button"
+                                                              onClick={() => exportSingleSectionRosterXLSX(activeGrade, activeSem, row.subjId, b.secNum)}
+                                                              className="rounded border border-emerald-400 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-800 hover:bg-emerald-600 hover:text-white"
+                                                              title={`${b.secNum}분반 명단만 엑셀(.xlsx)로 다운로드`}
+                                                            >
+                                                              📥 엑셀
+                                                            </button>
+                                                          </div>
                                                         </div>
                                                         <div className="flex flex-wrap gap-1 max-h-36 overflow-y-auto">
                                                           {b.students.map((st, sIdx) => (
@@ -9308,7 +9837,7 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
               <section className={`${PANEL} p-5 space-y-4`}>
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
                   <div>
-                    <span className="no-wrap-badge rounded-md bg-[#f0ecfa] px-2.5 py-1 text-xs font-bold text-brand">4단계 · 상단 시수표 수동 수정 & 교양과목 교과군 이관 & 하단 기입 결과 5단계 자동 연동</span>
+                    <span className="no-wrap-badge rounded-md bg-[#f0ecfa] px-2.5 py-1 text-xs font-bold text-brand">4단계 · 시수배분표 (하단에 교사명·시간강사명·시수 입력 시 정원 및 강사 시수 자동 반영)</span>
                     <h2 className="mt-2 text-lg font-bold text-ink">📊 교과협의회용 시수배분표 (상단 시수 수정 · 교양과목 담당교과 이관 · 하단 직접 기입)</h2>
                     <p className="text-xs text-slate-500">
                       ① <strong>교양과목(인간과 심리, 보건, 교육학 등)</strong>처럼 시수 배분 후 담당 교과군이 결정되는 과목은 과목명 우측의 <strong>[소속교과 변경]</strong>으로 원하는 교과군 탭에 즉시 합산시킬 수 있습니다. ② 하단 기입란에 성함과 시수를 입력한 뒤 <strong>[🔗 4단계 기입 내용 → 5단계 반영]</strong>을 누르세요!
@@ -9389,14 +9918,26 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                     <span className="no-wrap-badge rounded-lg bg-white border border-line px-3 py-1.5 text-xs font-extrabold text-ink">
                       📌 총 시수: {matrixData.totalGroupHours}h (정규정원 {matrixData.groupQuotaCount}명 · 1/N 평균 {matrixData.avgPerTeacher}h)
                     </span>
-                    {matrixData.groupLecturerHours > 0 && (
-                      <span className="no-wrap-badge rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-extrabold text-white">
-                        ⏱️ 2단계 등록 시간강사: {matrixData.groupLecturerHours}h ({matrixData.activeLecturersInGroup.map(l => l.name).join(", ")})
-                      </span>
+                    {matrixData.deptBreakdown && matrixData.deptBreakdown.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {matrixData.deptBreakdown.map(db => (
+                          <span key={db.dept} className="rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-bold text-indigo-900">
+                            {db.dept} <strong className="text-brand">{db.quota}명</strong>
+                            {db.lecHours > 0 && <span className="ml-1 text-indigo-600">(강사 {db.lecHours}h)</span>}
+                          </span>
+                        ))}
+                      </div>
                     )}
                     <span className={`no-wrap-badge rounded-lg border px-3 py-1.5 text-xs font-extrabold ${matrixData.singleBandPeak > matrixData.groupQuotaCount ? "border-red-400 bg-red-50 text-red-800" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
                       🔥 동시필요 최대: 단일타임 {matrixData.singleBandPeak}명 / 전학년 합산 {matrixData.combinedGradePeak}명
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuotaCheckModal(true)}
+                      className="rounded-lg border border-amber-400 bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 hover:bg-amber-500 hover:text-white"
+                    >
+                      📊 전 교과 정원 배정 체크
+                    </button>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -9566,16 +10107,43 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                         const isLec = r.role === "시간강사";
                         return (
                           <tr key={r.id || rIdx} className={`border-b border-slate-200 ${isLec ? "bg-indigo-50/30" : "bg-white"} hover:bg-paper/40`}>
-                            <td className="border border-slate-300 px-2 py-1">
+                            <td className="border border-slate-300 px-1.5 py-1">
                               <div className="flex items-center gap-1">
-                                {isLec && <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">강사</span>}
+                                {matrixData.assignableDepts && matrixData.assignableDepts.length > 1 && (
+                                  <select
+                                    title="소속 정원 교과 선택"
+                                    className="rounded border border-slate-300 bg-paper px-1 py-0.5 text-[10px] font-bold text-slate-700"
+                                    value={r.dept || matrixData.assignableDepts[0]}
+                                    onChange={e => updateCouncilRow(matrixDeptTab, matrixSem, matrixData, rIdx, prev => ({ ...prev, dept: e.target.value }))}
+                                  >
+                                    {matrixData.assignableDepts.map(d => <option key={d} value={d}>{d}</option>)}
+                                  </select>
+                                )}
+                                <select
+                                  title="정규교원(정원 반영) 또는 시간강사(강사 시수 반영) 선택"
+                                  className={`rounded px-1 py-0.5 text-[10px] font-extrabold border ${isLec ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 bg-white text-slate-700"}`}
+                                  value={r.role || "정규교원"}
+                                  onChange={e => updateCouncilRow(matrixDeptTab, matrixSem, matrixData, rIdx, prev => ({ ...prev, role: e.target.value }))}
+                                >
+                                  <option value="정규교원">정규</option>
+                                  <option value="기간제교사">기간제</option>
+                                  <option value="시간강사">강사</option>
+                                </select>
                                 <input
                                   type="text"
-                                  className="w-full rounded border border-transparent bg-transparent px-1.5 py-1 text-xs font-bold text-ink focus:border-brand focus:bg-white focus:outline-none"
+                                  className="w-full min-w-[76px] rounded border border-transparent bg-transparent px-1.5 py-1 text-xs font-bold text-ink focus:border-brand focus:bg-white focus:outline-none"
                                   value={r.name}
-                                  placeholder={`(${r.placeholder || `교사 ${rIdx + 1} 성함 기입`})`}
+                                  placeholder={`(${r.placeholder || `교사 ${rIdx + 1} 성함`})`}
                                   onChange={e => updateCouncilRow(matrixDeptTab, matrixSem, matrixData, rIdx, prev => ({ ...prev, name: e.target.value }))}
                                 />
+                                <button
+                                  type="button"
+                                  title="이 교사/강사 행 삭제 (정원·강사 시수 즉시 반영)"
+                                  onClick={() => removeCouncilTeacherRow(matrixDeptTab, matrixSem, matrixData, rIdx)}
+                                  className="rounded px-1 py-0.5 text-[11px] font-bold text-slate-400 hover:bg-rose-100 hover:text-rose-600"
+                                >
+                                  ×
+                                </button>
                               </div>
                             </td>
                             {matrixData.colHeaders.map((ch, ci) => {
@@ -9735,7 +10303,7 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button type="button" onClick={() => syncLecturersToTeacherList(lecturerHours)} className="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white">
-                          🔗 2단계 시간강사 불러오기
+                          🔗 4단계 시수배분표 강사 불러오기
                         </button>
                         <button type="button" onClick={downloadTeacherTemplateCSV} className="rounded-xl border border-[#dcd3ee] bg-white px-3 py-2 text-xs font-bold text-[#493b7a] hover:bg-[#f4f1fa]">
                           📥 양식 다운로드
@@ -9833,7 +10401,7 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                     ) : (
                       <div className="py-16 text-center text-xs text-slate-400 space-y-2">
                         <p className="text-sm font-bold text-slate-500">등록된 교사/시간강사 제약조건이 없습니다.</p>
-                        <p>우측 상단의 <strong>[🔗 2단계 시간강사 불러오기]</strong> 또는 <strong>[+ 교사/강사 추가]</strong>를 눌러주세요.</p>
+                        <p>우측 상단의 <strong>[🔗 4단계 시수배분표 강사 불러오기]</strong> 또는 <strong>[+ 교사/강사 추가]</strong>를 눌러주세요.</p>
                       </div>
                     )}
                   </div>
@@ -10398,13 +10966,12 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
           {/* 하단 직관적 단계 이동 네비게이션 */}
           {(() => {
             const stepOrder = [
-              ["step1", "1단계: 기초·편제표"],
-              ["step2_enroll", "2단계: 수강신청·분반"],
-              ["step2", "3단계: 정원·강사·시수"],
-              ["step3", "4단계: 선택과목군·명렬표"],
-              ["step4", "5단계: 교과협의회 시수배분표"],
-              ["step5", "6단계: 교사배정·제약조건"],
-              ["step6", "7단계: 최종 시간표 완성"]
+              ["step1", "1단계: 기초 편제표"],
+              ["step2_enroll", "2단계: 수강신청 및 분반"],
+              ["step3", "3단계: 과목군 명렬표"],
+              ["step4", "4단계: 시수배분표(정원·강사)"],
+              ["step5", "5단계: 교사제약"],
+              ["step6", "6단계: 시간표 완성"]
             ];
             const curIdx = stepOrder.findIndex(([k]) => k === tab);
             const prevStep = curIdx > 0 ? stepOrder[curIdx - 1] : null;
@@ -10422,7 +10989,7 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
                     </button>
                   ) : <span className="text-xs text-slate-400 font-semibold">첫 번째 단계입니다.</span>}
                 </div>
-                <span className="text-xs font-extrabold text-brand">현재 위치: {stepOrder[curIdx]?.[1]} ({curIdx + 1} / 7)</span>
+                <span className="text-xs font-extrabold text-brand">현재 위치: {stepOrder[curIdx]?.[1]} ({curIdx + 1} / 6)</span>
                 <div>
                   {nextStep ? (
                     <button
@@ -10447,6 +11014,268 @@ const runZeroUnassignedBandOptimizer = (gradeNum, semNum, overrideCurr = null, o
           })()}
         </main>
       </div>
+
+      {/* [신규] 학기말 중등 교원 정원·정원외 기간제·시간강사 배정 체크 전용 모달 (1·2·3·4단계에서 호출) */}
+      {showQuotaCheckModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 sm:p-5 backdrop-blur-[1px]">
+          <div className="w-full max-w-[1440px] max-h-[92vh] flex flex-col rounded-3xl border-2 border-amber-500 bg-paper shadow-2xl overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-white px-6 py-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-md bg-amber-500 px-2.5 py-0.5 text-[11px] font-extrabold text-white">학기말 중등 정원 배정 전용 자료</span>
+                  <span className="text-xs font-bold text-slate-500">차년도 신청 학생 수 기준 현재 정원 평균시수 · 정원외 기간제 · 시간강사 필요량 산출</span>
+                </div>
+                <h2 className="mt-1 text-lg font-extrabold text-ink">📊 {schoolName} 차년도 중등 교원 정원 · 기간제 · 시간강사 배정 체크</h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={exportQuotaForecastXLSX} className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700">
+                  📥 정원배정 검토자료 엑셀(.xlsx)
+                </button>
+                <button type="button" onClick={downloadQuotaTemplate} className="rounded-xl border border-[#dcd3ee] bg-white px-3 py-2 text-xs font-bold text-[#493b7a] hover:bg-[#f4f1fa]">
+                  📥 정원표 양식(.csv)
+                </button>
+                <label className="cursor-pointer rounded-xl bg-brand px-3 py-2 text-xs font-bold text-white hover:bg-[#54419f] whitespace-nowrap">
+                  📤 정원표 업로드
+                  <input type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={e => { handleQuotaUpload(e.target.files?.[0]); e.target.value = ""; }} />
+                </label>
+                <button type="button" onClick={() => setShowQuotaCheckModal(false)} className="rounded-xl border border-line bg-slate-100 px-3.5 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-200">
+                  ✕ 닫기
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div className="grid gap-3 lg:grid-cols-4">
+                <div className="rounded-2xl border border-indigo-200 bg-white p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-extrabold text-indigo-900">🎓 차년도 신청·예상 학생 수</p>
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="font-bold text-slate-600">1학년(예상):</span>
+                    <input
+                      type="number"
+                      min="10"
+                      max="1000"
+                      className="w-16 rounded border border-indigo-300 bg-indigo-50/40 px-1.5 py-0.5 text-center font-extrabold text-brand"
+                      value={forecastFreshmen}
+                      onChange={e => setForecastFreshmen(Math.max(0, Number(e.target.value) || 0))}
+                    />
+                    <span className="text-slate-500">명</span>
+                  </div>
+                  <p className="text-[11px] font-semibold text-slate-600">
+                    2학년 <strong>{quotaForecastSummary.g2Stu}명</strong> · 3학년 <strong>{quotaForecastSummary.g3Stu}명</strong> (총 <strong className="text-brand">{quotaForecastSummary.totalStudents}명</strong>)
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#dcd3ee] bg-white p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-extrabold text-brand">⚖️ 현재 정원 대비 전체 평균 시수</p>
+                  <p className="text-xl font-extrabold text-ink">
+                    {quotaForecastSummary.overallAvgYear}h <span className="text-xs font-bold text-slate-500">/ 현재 정원 {quotaForecastSummary.totalQuota}명</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    1학기 총 {quotaForecastSummary.totalNeed1}h · 2학기 총 {quotaForecastSummary.totalNeed2}h
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/60 p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-extrabold text-amber-900">🟠 정원외 기간제(증원) 필요 권고</p>
+                  <p className="text-xl font-extrabold text-amber-950">
+                    +{quotaForecastSummary.totalRecFixedTerm}명 <span className="text-xs font-bold text-amber-800">(1인 기준 {fixedTermUnitHours}h)</span>
+                  </p>
+                  <p className="text-[11px] text-amber-900">부족 시수 약 {Math.max(11, Math.round(fixedTermUnitHours * 0.72))}h 이상 교과 자동 집계</p>
+                </div>
+
+                <div className="rounded-2xl border-2 border-indigo-300 bg-indigo-50/60 p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-extrabold text-indigo-900">🔵 시간강사 지원 필요 시수</p>
+                  <p className="text-xl font-extrabold text-indigo-950">
+                    +{quotaForecastSummary.totalRecLecturerH}h <span className="text-xs font-bold text-indigo-700">(기간제 배정 후 잔여)</span>
+                  </p>
+                  <button type="button" onClick={autoFillAllLecturers} className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-indigo-700">
+                    ⚡ 부족 시수 4단계 강사란에 반영
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-line bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
+                    <input type="checkbox" checked={hideZeroQuotaDepts} onChange={e => setHideZeroQuotaDepts(e.target.checked)} />
+                    <span>수업·정원 있는 교과만 보기</span>
+                  </label>
+                  <span className="text-slate-300">|</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-slate-700">정규 1인당 기준시수:</span>
+                    <input type="number" step="0.5" min="10" max="24" className="w-14 rounded border border-line px-1.5 py-0.5 text-center font-bold text-brand" value={avgTargetHours} onChange={e => setAvgTargetHours(Number(e.target.value) || 16.5)} />
+                    <span>h</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-slate-700">정원외 기간제 1인 기준:</span>
+                    <input type="number" step="1" min="12" max="22" className="w-14 rounded border border-line px-1.5 py-0.5 text-center font-bold text-amber-800" value={fixedTermUnitHours} onChange={e => setFixedTermUnitHours(Number(e.target.value) || 16)} />
+                    <span>h</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-slate-700">판정 기준:</span>
+                    <select className="rounded border border-line bg-paper px-2 py-0.5 font-bold text-ink" value={quotaCalcBasis} onChange={e => setQuotaCalcBasis(e.target.value)}>
+                      <option value="avg">1·2학기 연평균 시수 기준</option>
+                      <option value="max">1·2학기 중 최대 학기 기준</option>
+                    </select>
+                  </div>
+                </div>
+                {(!hasVerifiedStudents(2) || !hasVerifiedStudents(3)) && (
+                  <span className="rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-extrabold text-amber-900">
+                    ⚠️ 2·3학년 수강신청 엑셀을 업로드하면 선택과목 분반 시수까지 정확히 반영됩니다.
+                  </span>
+                )}
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2 items-stretch">
+                {QUOTA_DISPLAY_GROUPS.map(grp => {
+                  const visibleItems = grp.items.filter(cat => !hideZeroQuotaDepts || cat === "통합사회" || cat === "통합과학" || (quota[cat] || 0) > 0 || (hoursByDept[cat]?.sem1 || 0) > 0 || (hoursByDept[cat]?.sem2 || 0) > 0);
+                  if (visibleItems.length === 0) return null;
+
+                  const grpQuotaSum = visibleItems.reduce((a, c) => a + Number(quota[c] || 0), 0);
+                  const grpSem1Sum = visibleItems.reduce((a, c) => a + (hoursByDept[c]?.sem1 || 0), 0);
+                  const grpSem2Sum = visibleItems.reduce((a, c) => a + (hoursByDept[c]?.sem2 || 0), 0);
+                  const sharedReq1 = grp.isSharedPool ? (hoursByDept[grp.sharedSubj]?.sem1 || 0) : 0;
+                  const sharedReq2 = grp.isSharedPool ? (hoursByDept[grp.sharedSubj]?.sem2 || 0) : 0;
+                  const sharedAllocated1 = grp.isSharedPool ? (grp.majorDepts || []).reduce((acc, d) => acc + Number(sharedSupport[d]?.sem1 || 0), 0) : 0;
+                  const sharedAllocated2 = grp.isSharedPool ? (grp.majorDepts || []).reduce((acc, d) => acc + Number(sharedSupport[d]?.sem2 || 0), 0) : 0;
+
+                  return (
+                    <section key={grp.title} className={`${PANEL} p-4 flex flex-col justify-between space-y-2.5`}>
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+                          <h3 className="text-sm font-extrabold text-ink">{grp.title}</h3>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {grp.isSharedPool && (
+                              <button type="button" onClick={() => autoBalanceSharedSupport(grp.majorDepts, grp.sharedSubj)} className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-amber-600">
+                                ⚖️ {grp.sharedSubj} 1/N 자동지원
+                              </button>
+                            )}
+                            <span className="rounded-lg bg-[#faf8fe] px-2 py-0.5 text-[11px] font-bold text-brand border border-[#dcd3ee]">
+                              정원 {grpQuotaSum}명 · {grpSem1Sum}h/{grpSem2Sum}h
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table className="w-full border-collapse text-xs">
+                            <thead>
+                              <tr className="border-b border-line bg-paper text-slate-600">
+                                <th className="p-1.5 text-left whitespace-nowrap">교과명 (🔍이관)</th>
+                                <th className="p-1.5 text-center whitespace-nowrap">현재정원</th>
+                                <th className="p-1.5 text-center whitespace-nowrap">필요시수(1/2학기)</th>
+                                {grp.isSharedPool && <th className="p-1.5 text-center bg-amber-50 text-amber-900 whitespace-nowrap">🤝통합지원(1/2)</th>}
+                                <th className="p-1.5 text-center whitespace-nowrap">1인당 평균</th>
+                                <th className="p-1.5 text-center whitespace-nowrap">추가 배정 필요 판정</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {visibleItems.map(cat => {
+                                const isSharedRow = cat === "통합사회" || cat === "통합과학";
+                                const dInfo = quotaForecastSummary.byDept[cat];
+                                const q = Number(quota[cat] || 0);
+                                const req1 = hoursByDept[cat]?.sem1 || 0;
+                                const req2 = hoursByDept[cat]?.sem2 || 0;
+                                const sup1 = grp.isSharedPool && !isSharedRow ? Number(sharedSupport[cat]?.sem1 || 0) : 0;
+                                const sup2 = grp.isSharedPool && !isSharedRow ? Number(sharedSupport[cat]?.sem2 || 0) : 0;
+                                const isInspectOpen = inspectDept === cat;
+                                const deptSubjList = curriculum.filter(it => {
+                                  if (cat === "통합사회") return it.name.includes("통합사회");
+                                  if (cat === "통합과학") return it.name.includes("통합과학") || it.name.includes("과학탐구실험");
+                                  if (it.splitMode === "split" && Array.isArray(it.splitDepts)) return it.splitDepts.some(sp => sp.startsWith(cat + ":"));
+                                  return it.dept === cat;
+                                });
+
+                                return (
+                                  <React.Fragment key={cat}>
+                                    <tr
+                                      onClick={() => setInspectDept(isInspectOpen ? "" : cat)}
+                                      className={`cursor-pointer border-b border-line ${isInspectOpen ? "bg-[#f3effb] ring-1 ring-inset ring-brand" : isSharedRow ? "bg-amber-50/70 font-bold" : dInfo?.shortage > 0 ? "bg-rose-50/40" : "hover:bg-paper/60"}`}
+                                    >
+                                      <td className="p-1.5 font-extrabold text-ink whitespace-nowrap">
+                                        <span className="underline decoration-dotted text-brand">{cat}</span>
+                                        <span className="ml-1 text-[10px] text-slate-500">({deptSubjList.length})</span>
+                                      </td>
+                                      <td className="p-1.5 text-center whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                                        {isSharedRow ? <span className="text-[11px] text-amber-800">공동</span> : (
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            max="30"
+                                            className="w-12 rounded border border-[#d5cce8] bg-white px-1 py-0.5 text-center font-bold text-brand"
+                                            value={q}
+                                            onChange={e => setQuota({ ...quota, [cat]: Math.max(0, Number(e.target.value) || 0) })}
+                                          />
+                                        )}
+                                      </td>
+                                      <td className="p-1.5 text-center font-bold whitespace-nowrap">{req1}h / {req2}h</td>
+                                      {grp.isSharedPool && (
+                                        <td className="p-1.5 text-center bg-amber-50/40 whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                                          {isSharedRow ? (
+                                            <span className={`text-[10px] font-extrabold ${sharedAllocated1 === sharedReq1 && sharedAllocated2 === sharedReq2 ? "text-emerald-700" : "text-rose-700"}`}>
+                                              {sharedAllocated1}/{sharedReq1} · {sharedAllocated2}/{sharedReq2}
+                                            </span>
+                                          ) : (
+                                            <div className="inline-flex items-center gap-0.5">
+                                              <input type="number" min="0" max="60" className="w-9 rounded border border-amber-300 bg-white px-0.5 py-0.5 text-center text-[11px] font-bold text-amber-900" value={sup1} onChange={e => setSharedSupport({ ...sharedSupport, [cat]: { ...(sharedSupport[cat] || { sem1: 0, sem2: 0 }), sem1: Math.max(0, Number(e.target.value) || 0) } })} />
+                                              <span>/</span>
+                                              <input type="number" min="0" max="60" className="w-9 rounded border border-amber-300 bg-white px-0.5 py-0.5 text-center text-[11px] font-bold text-amber-900" value={sup2} onChange={e => setSharedSupport({ ...sharedSupport, [cat]: { ...(sharedSupport[cat] || { sem1: 0, sem2: 0 }), sem2: Math.max(0, Number(e.target.value) || 0) } })} />
+                                            </div>
+                                          )}
+                                        </td>
+                                      )}
+                                      <td className="p-1.5 text-center font-extrabold text-brand whitespace-nowrap">
+                                        {isSharedRow ? "-" : dInfo?.curAvgYear !== null ? `${dInfo.curAvgYear.toFixed(1)}h` : <span className="text-rose-600">정원0</span>}
+                                      </td>
+                                      <td className="p-1.5 text-center whitespace-nowrap">
+                                        {isSharedRow ? (
+                                          <span className="text-[10px] font-bold text-amber-800">세부교과 배분</span>
+                                        ) : dInfo?.shortage > 0 ? (
+                                          <div className="inline-flex flex-wrap justify-center gap-1">
+                                            {dInfo.recFixedTerm > 0 && <span className="rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">기간제 +{dInfo.recFixedTerm}명</span>}
+                                            {dInfo.recLecturerH > 0 && <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">강사 +{dInfo.recLecturerH}h</span>}
+                                          </div>
+                                        ) : (dInfo?.tot1 > 0 || dInfo?.tot2 > 0) ? (
+                                          <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">🟢 적정</span>
+                                        ) : (
+                                          <span className="text-slate-300">-</span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                    {isInspectOpen && (
+                                      <tr className="bg-[#faf8fe] border-b border-brand">
+                                        <td colSpan={grp.isSharedPool ? 6 : 5} className="p-2.5">
+                                          <div className="rounded-xl border border-brand/30 bg-white p-2.5 space-y-1.5 text-[11px]">
+                                            <div className="flex items-center justify-between font-extrabold text-brand">
+                                              <span>🔍 [{cat}] 소속 과목 ({deptSubjList.length}개) — 타 교과 정원으로 이관 가능</span>
+                                              <button type="button" onClick={() => setInspectDept("")} className="text-slate-500">✕</button>
+                                            </div>
+                                            {deptSubjList.map(it => (
+                                              <div key={it.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-1">
+                                                <span className="font-bold text-ink">{it.grade}학년 {it.sem}학기 {it.name} ({it.credits}h×{it.sections}반={it.closed ? 0 : it.credits * it.sections}h)</span>
+                                                <select className="rounded border border-brand px-1.5 py-0.5 text-[11px] font-bold text-brand" value={it.dept} onChange={e => setCurriculum(curriculum.map(x => x.id === it.id ? { ...x, dept: e.target.value } : x))}>
+                                                  {QUOTA_CATEGORIES.map(qc => <option key={qc} value={qc}>{qc === cat ? `✔ ${qc} 유지` : `👉 ${qc}로 이관`}</option>)}
+                                                </select>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    )}
+                                  </React.Fragment>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* [신규] 파일 업로드 결과 즉시 확인 모달 (1·2·3·6단계 공용) */}
       {uploadPreview && (
@@ -10584,64 +11413,53 @@ function LandingTutorialGate({ schools, initialAuthTab = "login", onLoginSuccess
   const TUTORIAL_STEPS = [
     {
       num: 1,
-      title: "1단계 · 기초 · 창체 · 체육관 · 편제표",
+      title: "1단계 · 기초 편제표 (기초 설정 · 체육관 · 편제표)",
       badge: "기초 세팅",
-      summary: "학년별 학급수, 요일별 교시(5~8교시), 창체 고정, 체육관 동시 수용(권장 1반·최대 2반)을 설정하고 편제표 엑셀/PDF를 올립니다.",
+      summary: "학급수·요일별 교시·창체·체육관 제한을 설정하고, 예시가 포함된 편제표 양식(.xlsx) 또는 PDF로 교육과정을 등록합니다. 학기말 정원 배정 체크도 바로 실행할 수 있습니다.",
       preview: [
-        "🏫 OO고등학교 · 1~3학년 각 7학급 · 주간 32교시",
-        "🏟️ 체육관 제한: 가급적 1개반 단독 · 부득이할 때 최대 2개반",
-        "📄 교육과정 편제표 엑셀(.xlsx) 또는 PDF(AI 자동추출) 등록"
+        "🏫 학년별 학급수 · 주간 32교시 · 체육관 동시 수용 기준 설정",
+        "📥 [지정/선택 · 1학기[택3] · 교양[택1]] 실전 예시 포함 편제표 양식 제공",
+        "📊 학기말 중등 정원 배정 체크(정원외 기간제·시간강사 필요량 산출) 지원"
       ]
     },
     {
       num: 2,
-      title: "2단계 · 수강신청 업로드 · 기준인원 분반 산출",
+      title: "2단계 · 수강신청 및 분반 (엑셀 검수 · 분반 산출)",
       badge: "분반 확정",
-      summary: "2·3학년 리로스쿨 또는 범용 수강신청 엑셀을 업로드하고, 최소~최대 인원 기준에 맞춰 과목별 분반 수를 먼저 확정합니다.",
+      summary: "2·3학년 리로스쿨 또는 범용 수강신청 엑셀을 업로드해 학생별 이상(초과·미달·중복)을 검수하고, 최소~최대 인원 기준으로 분반 수를 확정합니다.",
       preview: [
         "📥 리로스쿨 원본 또는 범용 수강신청 양식(.xlsx) 자동 열 탐지 업로드",
-        "⚖️ 최소 13명 ~ 최대 33명 기준 자동 분반 산출 및 과목별 +/- 조정",
-        "📊 확정된 분반 수가 다음 3단계(교원 정원·시수 과부족)에 즉시 반영"
+        "🔎 학생별 신청 검수창(초과·미달·미신청·중복학번 자동 탐지)",
+        "📊 학기말 중등 정원·강사 배정 체크 바로 실행 가능"
       ]
     },
     {
       num: 3,
-      title: "3단계 · 교원 정원 · 시간강사 · 시수 과부족 분석",
-      badge: "교원 수급",
-      summary: "2단계에서 확정한 분반 시수를 기준으로 교과군별 정원·통합지원(1/N)·부족 시수 시간강사를 정확히 산출합니다.",
-      preview: [
-        "🌍 사회탐구군 · 과학탐구군 1/N 평균 및 통합사회/통합과학 균등 지원",
-        "🔴 부족 시수 교과 자동 판정 → ⚡ 시간강사 시수 자동 계산",
-        "🔗 시간강사 등록 시 4단계 과목군 피크와 5·6단계 표에 자동 연동"
-      ]
-    },
-    {
-      num: 4,
-      title: "4단계 · 선택과목군 편성(미배정 0명) · 명렬표",
+      title: "3단계 · 과목군 명렬표 (미배정 0명 탐색 · 분반별 엑셀·인쇄)",
       badge: "핵심 엔진",
-      summary: "확정된 분반·교원 정원을 바탕으로 최대 학급수를 지키며 미배정 0명 과목군을 탐색하고, 출석부 명렬표·이동수업표를 인쇄합니다.",
+      summary: "최대 학급수를 지키며 미배정 0명 과목군 대안(제1~5안)을 탐색하고, 각 분반별 엑셀 명렬표와 A4 출석부·이동수업표를 출력합니다.",
       preview: [
         "🔍 패턴 압축 + 모의 담금질(SA 500회) + 1:1 맞교환으로 미배정 0명 탐색",
-        "🔒 학폭 분리 학생 · 📌 타임 고정 · 동시배치 금지 과목(동일 교사/특별실)",
+        "📥 전체 분반별 개별 시트 엑셀 & 원하는 분반 1개만 단독 엑셀 다운로드",
         "🖨️ 분반별 출석부 명렬표 & 원적반별 이동수업 일람표 A4 일괄 인쇄"
       ]
     },
     {
-      num: 5,
-      title: "5단계 · 교과협의회 시수배분표 · 6단계 연동",
-      badge: "협의회 배분",
-      summary: "과목별×학급/타임별 동시 필요 교사 수를 확인하고 A4 가로 양식을 인쇄합니다. 협의 결과를 하단에 기입하면 6단계에 원클릭 반영됩니다.",
+      num: 4,
+      title: "4단계 · 시수배분표(정원·강사) · 5단계 연동",
+      badge: "정원·강사·협의회",
+      summary: "시수배분표 하단에 선생님 성함과 시간강사 성함·시수를 기입하면 각 교과의 정규 정원 수와 시간강사 지원 시수가 자연스럽게 자동 반영됩니다.",
       preview: [
         "📊 21개 열(1~3학년) 매트릭스 + 동시간 필요 교사 수(Peak) 자동 강조",
-        "🔄 교양과목(심리·보건 등) 소속 교과군 즉시 이관 가능",
-        "🔗 하단 기입란 1/N 초안 생성 → 6단계 담당교사 자동 반영"
+        "👩‍🏫 하단에 정규교원·시간강사 이름과 시수 입력 → 정원·강사 시수 실시간 반영",
+        "🔗 협의 결과 1클릭 → 5단계(교사제약) 과목별 담당교사 자동 연동"
       ]
     },
     {
-      num: 6,
-      title: "6단계 · 교사 배정 및 출강 제약조건",
+      num: 5,
+      title: "5단계 · 교사제약 (담당교사 확인 · 공강·블록타임)",
       badge: "교사 제약",
-      summary: "정규교사·시간강사별 전일 공강 요일, 특정 배제 교시, 2연강 블록타임, 1일 최대 시수를 클릭으로 설정합니다.",
+      summary: "4단계에서 연동된 정규교사·시간강사별 전일 공강 요일, 특정 배제 교시, 2연강 블록타임, 요일 몰아주기를 클릭으로 설정합니다.",
       preview: [
         "⚡ 정원+시간강사 기반 전 과목 담당교사 동시타임 중복 없이 자동 배정",
         "🚫 시간강사 미출강 요일(예: 금요일) · 특정 배제 교시(예: 수1) 클릭 설정",
@@ -10649,14 +11467,14 @@ function LandingTutorialGate({ schools, initialAuthTab = "login", onLoginSuccess
       ]
     },
     {
-      num: 7,
-      title: "7단계 · 30회 AI 최적 시간표 · 초록불 안전 맞교체",
+      num: 6,
+      title: "6단계 · 시간표 완성 (30회 AI 탐색 · 7대 오류검증 · 출력)",
       badge: "최종 산출물",
-      summary: "30회 시뮬레이션 중 충돌과 체육관 겹침이 최소인 시간표를 채택합니다. 수동 이동 시 충돌 없는 칸만 초록불(🟢)로 안내합니다.",
+      summary: "30회 시뮬레이션 중 충돌과 체육관 겹침이 최소인 시간표를 채택하고, 7대 무결성 검증(전교생 동시간 중복 검사 포함) 후 엑셀·A4로 출력합니다.",
       preview: [
-        "🔥 30회 AI 시뮬레이션 최적 탐색 + 체육관 권장 1반·최대 2반 분산",
-        "🟢 클릭 맞교체 시 두 교사·체육관 모두 충돌 없는 교시만 초록불 안내",
-        "📥 최종 시간표 엑셀(3시트) · 🖨️ 학급별/교사별 A4 가로 일괄 인쇄"
+        "🔥 30회 AI 시뮬레이션 최적 탐색 + 초록불(🟢) 안전 맞교체",
+        "🛡️ 7대 무결성 검증 (학생·교사 동시간 중복, 시수 일치, 체육관, 동기화)",
+        "📥 드롭다운 명렬표 포함 통합 엑셀(13시트) · 🖨️ 학급별/교사별 A4 인쇄"
       ]
     }
   ];
@@ -10810,8 +11628,8 @@ function LandingTutorialGate({ schools, initialAuthTab = "login", onLoginSuccess
                   </button>
                   <button
                     type="button"
-                    disabled={demoStep >= 7}
-                    onClick={() => setDemoStep(s => Math.min(7, s + 1))}
+                    disabled={demoStep >= 6}
+                    onClick={() => setDemoStep(s => Math.min(6, s + 1))}
                     className="rounded-lg bg-brand px-2.5 py-1 text-xs font-bold text-white disabled:opacity-40"
                   >
                     다음 →
